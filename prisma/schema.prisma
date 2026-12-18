@@ -1,0 +1,169 @@
+// OP CHA CRM — data model (Op* tables only)
+// SQLite via Prisma. Local dev: db/opcha.db; on Vercel a /tmp copy is
+// hydrated from the bundled seed by src/lib/db.ts.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model OpUser {
+  id           String       @id @default(cuid())
+  name         String
+  email        String       @unique
+  phone        String?
+  role         String       @default("member") // admin | member | ops | sales | viewer
+  lang         String       @default("en") // bn | en | zh
+  active       Boolean      @default(true)
+  team         String?
+  passwordHash String
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  sessions     OpSession[]
+}
+
+model OpSession {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      OpUser   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model OpTask {
+  id          String   @id @default(cuid())
+  title       String
+  description String?
+  assigneeId  String // OpUser.id
+  assignedById String?
+  source      String   @default("self") // self | assigned | unplanned | meeting
+  priority    Int      @default(2) // 1 (highest) .. 4
+  dueDate     String? // YYYY-MM-DD
+  date        String // working day this task belongs to (YYYY-MM-DD, Asia/Dhaka)
+  category    String   @default("general")
+  status      String   @default("planned") // planned | done | partial | not_done
+  progress    Int      @default(0) // 0..100
+  note        String?
+  failReason  String? // dependency | resource | client_delay | leave | priority_change | other
+  failNote   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([assigneeId, date])
+  @@index([date])
+}
+
+model OpDailyLog {
+  id           String   @id @default(cuid())
+  userId       String
+  date         String // YYYY-MM-DD
+  morningAt    DateTime?
+  eveningAt    DateTime?
+  morningLate  Boolean  @default(false)
+  eveningLate  Boolean  @default(false)
+  nextDayPlan  String   @default("[]") // JSON [{title, priority}]
+  summary      String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([userId, date])
+  @@index([date])
+}
+
+model OpLead {
+  id              String    @id // = phoneNorm, e.g. +8801712345678
+  name            String
+  phone           String // display form
+  source          String    @default("upload")
+  note            String?
+  uploadBatchId   String?
+  uploadedById    String?
+  stage           String    @default("new") // new|contacted|interested|visit_scheduled|visited|negotiation|converted|lost
+  contacted      Boolean   @default(false)
+  firstContactById String?
+  ownerId         String?
+  collaborators   String    @default("[]") // JSON array of OpUser ids
+  lastCallOutcome String? // answered | no_answer | busy | off | wrong | callback
+  attempts        Int       @default(0)
+  lastContactAt  DateTime?
+  nextFollowUpAt DateTime?
+  interest        String? // hot | warm | cold | none
+  budget          String?
+  preferredArea   String?
+  visitDate       String? // YYYY-MM-DD — visits are ALWAYS at Head Office (spec §4)
+  visitTime       String?
+  visitStatus     String? // planned | done | rescheduled | no_show
+  visitHostId     String?
+  converted       String? // pending | yes | no
+  convertedAt     DateTime?
+  lostReason      String?
+  createdAt       DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([ownerId, nextFollowUpAt])
+  @@index([stage])
+  @@index([visitStatus, visitDate])
+  @@index([interest, stage])
+}
+
+model OpCall {
+  id             String   @id @default(cuid())
+  leadId         String // OpLead.id (phoneNorm)
+  byId           String // OpUser.id
+  at             DateTime @default(now())
+  outcome        String // answered | no_answer | busy | off | wrong | callback
+  interest       String?
+  note           String?
+  nextFollowUpAt DateTime?
+  durationSec    Int?
+
+  @@index([byId, at])
+  @@index([leadId, at])
+}
+
+model OpMeeting {
+  id          String   @id @default(cuid())
+  title       String
+  date        DateTime
+  attendees   String   @default("[]") // JSON OpUser ids
+  agenda      String?
+  notes       String?
+  decisions   String?
+  actionItems String   @default("[]") // JSON [{text, ownerId, due, taskId?}]
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model OpNotice {
+  id          String    @id @default(cuid())
+  title       String
+  body        String
+  priority    String    @default("normal") // normal | high | urgent
+  pinned      Boolean   @default(false)
+  expiresAt   DateTime?
+  readBy      String    @default("{}") // JSON {uid: ISO timestamp}
+  createdById String
+  createdAt   DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+model OpAuditLog {
+  id       String   @id @default(cuid())
+  entity   String
+  entityId String
+  action   String
+  byId     String?
+  at       DateTime @default(now())
+  diff     String   @default("[]") // JSON [{field, from, to}]
+
+  @@index([entity, entityId])
+  @@index([at])
+}

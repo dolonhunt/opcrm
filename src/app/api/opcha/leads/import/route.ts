@@ -1,0 +1,104 @@
+// OP CHA module 2-b — POST /api/opcha/leads/import: ops/admin bulk lead
+// import (spec §11 importLeads). Phones are normalised to +8801XXXXXXXXX;
+// the phoneNorm IS the lead id, so duplicate protection is the PK itself.
+// Rows with bad phones or duplicated phones inside the same file are
+// reported back in invalidRows; existing DB leads are skipped and counted.
+import { db } from "@/lib/db";
+import { requireUser } from "@/lib/opcha/auth";
+import { fail, ok, readJson } from "@/lib/opcha/http";
+import { normPhone } from "@/lib/opcha/phone";
+import { z } from "zod";
+
+const Row = z.object({
+  name: z.string().trim().min(1).max(120),
+  phone: z.string().trim().min(1).max(40),
+  source: z.string().trim().max(60).optional(),
+  note: z.string().trim().max(500).optional(),
+});
+
+const Body = z.object({
+  rows: z.array(Row).min(1).max(200),
+});
+
+interface InvalidRow {
+  row: number;
+  name: string;
+  phone: string;
+  reason: "invalid_phone" | "dup_in_file";
+}
+
+export async function POST(req: Request) {
+  try {
+    const me = await requireUser(["ops", "admin"]);
+    const body = Body.parse(await readJson(req));
+
+    const invalidRows: InvalidRow[] = [];
+    const valid: { name: string; phoneNorm: string; source: string | undefined; note: string | undefined }[] = [];
+    const seen = new Set<string>();
+
+    for (let i = 0; i < body.rows.length; i++) {
+      const r = body.rows[i];
+      const phoneNorm = normPhone(r.phone);
+      if (!phoneNorm) {
+        invalidRows.push({ row: i, name: r.name, phone: r.phone, reason: "invalid_phone" });
+        continue;
+      }
+      if (seen.has(phoneNorm)) {
+        invalidRows.push({ row: i, name: r.name, phone: r.phone, reason: "dup_in_file" });
+        continue;
+      }
+      seen.add(phoneNorm);
+      valid.push({ name: r.name, phoneNorm, source: r.source, note: r.note });
+    }
+
+    const existing = valid.length
+      ? await db.opLead.findMany({
+          where: { id: { in: valid.map((v) => v.phoneNorm) } },
+          select: { id: true },
+        })
+      : [];
+    const existingSet = new Set(existing.map((e) => e.id));
+
+    const batchId = crypto.randomUUID();
+    let created = 0;
+    let duplicates = 0;
+    for (const v of valid) {
+      if (existingSet.has(v.phoneNorm)) {
+        duplicates++;
+        continue;
+      }
+      try {
+        await db.opLead.create({
+          data: {
+            id: v.phoneNorm,
+            phone: "0" + v.phoneNorm.slice(4), // local display form 0XXXXXXXXXX
+            name: v.name,
+            source: v.source && v.source.length > 0 ? v.source : "upload",
+            note: v.note && v.note.length > 0 ? v.note : null,
+            stage: "new",
+            uploadBatchId: batchId,
+            uploadedById: me.id,
+          },
+        });
+        created++;
+      } catch (e) {
+        // P2002 = unique violation: a concurrent import created it first.
+        if (typeof (e as { code?: string }).code === "string" && (e as { code: string }).code === "P2002") {
+          duplicates++;
+          continue;
+        }
+        throw e;
+      }
+    }
+
+    return ok({
+      created,
+      duplicates,
+      dupInFile: invalidRows.filter((r) => r.reason === "dup_in_file").length,
+      invalid: invalidRows.filter((r) => r.reason === "invalid_phone").length,
+      invalidRows,
+    });
+  } catch (e) {
+    return fail(e);
+  }
+}
