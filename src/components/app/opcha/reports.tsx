@@ -1,7 +1,7 @@
 "use client";
 // OP CHA — reports screen (module 2-d): short management report (table + copy/
 // WhatsApp share + DOCX download) and period DOCX report generator.
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Copy, Download, FileText, Loader2, MessageCircle, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -50,6 +50,19 @@ interface ShortReport {
   rows: ShortRow[];
   totals: Omit<ShortRow, "userId" | "name">;
   text: string;
+}
+
+interface BossReport {
+  days: number;
+  totalLeads: number;
+  contacted: number;
+  converted: number;
+  visitsDone: number;
+  byStage: Record<string, number>;
+  byInterest: Record<string, number>;
+  byOutcome: Record<string, number>;
+  salesWork: { userId: string; name: string; assigned: number; calls: number; answered: number }[];
+  opsWork: { userId: string; name: string; uploaded: number }[];
 }
 
 /* ---------------- helpers ---------------- */
@@ -113,6 +126,22 @@ export function ReportsScreen({ user }: ScreenProps) {
   const [periodTo, setPeriodTo] = useState<string>(today);
   const [periodLang, setPeriodLang] = useState<Lang>(lang);
   const [periodBusy, setPeriodBusy] = useState(false);
+
+  const [boss, setBoss] = useState<BossReport | null>(null);
+  const [bossLoading, setBossLoading] = useState(false);
+  const loadBoss = useCallback(async () => {
+    setBossLoading(true);
+    try {
+      setBoss(await api<BossReport>("/report/boss?days=30"));
+    } catch {
+      toast.error(t("c.error"));
+    } finally {
+      setBossLoading(false);
+    }
+  }, [t]);
+  useEffect(() => {
+    void loadBoss();
+  }, [loadBoss]);
 
   async function generateShort() {
     setShortLoading(true);
@@ -183,6 +212,95 @@ export function ReportsScreen({ user }: ScreenProps) {
           {user.name} · {fmtDate(today)}
         </p>
       </div>
+
+      {/* -------- boss overview: every lead status + sales work -------- */}
+      <Section title="Boss Overview — Lead Status & Team Work">
+        <div className="space-y-4">
+          {bossLoading && !boss ? (
+            <Skeleton className="h-40 rounded-xl" />
+          ) : !boss ? (
+            <EmptyState title={t("c.error")} icon={FileText} />
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {[
+                  { label: "Total Leads", value: boss.totalLeads },
+                  { label: "Contacted", value: boss.contacted },
+                  { label: "Visits Done", value: boss.visitsDone },
+                  { label: "Converted", value: boss.converted },
+                ].map((s) => (
+                  <Card key={s.label}>
+                    <CardContent className="p-4">
+                      <p className="text-2xl font-bold tabular-nums">{fmtNum(s.value)}</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">{s.label}</p>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+
+              <div>
+                <p className="pb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Leads by Stage</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {Object.entries(boss.byStage)
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([stage, count]) => (
+                      <span key={stage} className="rounded-full border bg-muted/50 px-2.5 py-1 text-xs">
+                        {stage}: <strong className="tabular-nums">{fmtNum(count)}</strong>
+                      </span>
+                    ))}
+                  {Object.keys(boss.byStage).length === 0 ? <span className="text-sm text-muted-foreground">—</span> : null}
+                </div>
+              </div>
+
+              <div>
+                <p className="pb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Sales Team Work (last {boss.days} days)</p>
+                {boss.salesWork.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">No sales assignments yet.</p>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Person</TableHead>
+                        <TableHead className="text-right">Leads</TableHead>
+                        <TableHead className="text-right">Calls</TableHead>
+                        <TableHead className="text-right">Answered</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {boss.salesWork.map((r) => (
+                        <TableRow key={r.userId}>
+                          <TableCell className="font-medium">{r.name}</TableCell>
+                          <TableCell className="text-right tabular-nums">{fmtNum(r.assigned)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{fmtNum(r.calls)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{fmtNum(r.answered)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </div>
+
+              {boss.opsWork.length > 0 ? (
+                <div>
+                  <p className="pb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Ops Uploads (last {boss.days} days)</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {boss.opsWork.map((r) => (
+                      <span key={r.userId} className="rounded-full border bg-muted/50 px-2.5 py-1 text-xs">
+                        {r.name}: <strong className="tabular-nums">{fmtNum(r.uploaded)}</strong>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              <Button variant="outline" className="h-11" onClick={() => void loadBoss()} disabled={bossLoading}>
+                {bossLoading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
+                Refresh
+              </Button>
+            </>
+          )}
+        </div>
+      </Section>
 
       {/* -------- short report -------- */}
       <Section title={t("rep.shortReport")}>

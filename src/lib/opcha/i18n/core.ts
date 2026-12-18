@@ -24,9 +24,9 @@ const en = {
   "nav.leadDash": "Lead Board",
   "nav.assignTask": "Assign Task",
   /* roles */
-  "role.admin": "Manager",
-  "role.member": "Member",
-  "role.ops": "Ops",
+  "role.admin": "Admin (Boss)",
+  "role.member": "Team Member",
+  "role.ops": "Online Ops",
   "role.sales": "Sales",
   "role.viewer": "Viewer",
   /* common */

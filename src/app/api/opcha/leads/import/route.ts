@@ -19,6 +19,10 @@ const Row = z.object({
   preferredArea: z.string().trim().max(120).optional(),
   email: z.string().trim().max(120).optional(),
   shop: z.string().trim().max(80).optional(),
+  // Legacy tracker sheet columns (Cha_Town_BD_Team_Lead_Tracker):
+  status: z.string().trim().max(40).optional(), // New | Follow-up | Not visited | Visited | Closed
+  occupation: z.string().trim().max(80).optional(),
+  assignedName: z.string().trim().max(80).optional(),
 });
 
 const Body = z.object({
@@ -50,6 +54,16 @@ function interestFromShop(shop?: string): string | null {
   return null;
 }
 
+/** Legacy tracker "Status" → CRM stage + contacted/visit flags. */
+function stageFromSheetStatus(status?: string): { stage: string; contacted: boolean; visitStatus: string | null; converted: string | null } {
+  const s = (status || "").trim().toLowerCase();
+  if (s === "visited") return { stage: "visited", contacted: true, visitStatus: "done", converted: null };
+  if (s === "follow-up" || s === "follow up") return { stage: "contacted", contacted: true, visitStatus: null, converted: null };
+  if (s === "not visited") return { stage: "contacted", contacted: true, visitStatus: null, converted: null };
+  if (s === "closed") return { stage: "lost", contacted: true, visitStatus: null, converted: "no" };
+  return { stage: "new", contacted: false, visitStatus: null, converted: null };
+}
+
 export async function POST(req: Request) {
   try {
     const me = await requireUser(["ops", "admin"]);
@@ -64,6 +78,10 @@ export async function POST(req: Request) {
       budget: string | null;
       preferredArea: string | null;
       interest: string | null;
+      stage: string;
+      contacted: boolean;
+      visitStatus: string | null;
+      converted: string | null;
     }[] = [];
     const seen = new Set<string>();
 
@@ -79,14 +97,22 @@ export async function POST(req: Request) {
         continue;
       }
       seen.add(phoneNorm);
+      const mapped = stageFromSheetStatus(r.status);
       valid.push({
         name: r.name,
         phoneNorm,
         source: r.source,
-        note: buildNote(r),
+        note: buildNote({
+          ...r,
+          note: [r.note, r.occupation ? `Occupation: ${r.occupation.trim()}` : "", r.assignedName ? `Sheet assigned: ${r.assignedName.trim()}` : ""].filter(Boolean).join(" | ") || undefined,
+        }),
         budget: r.budget?.trim() ? r.budget.trim().slice(0, 60) : null,
         preferredArea: r.preferredArea?.trim() ? r.preferredArea.trim().slice(0, 120) : null,
         interest: interestFromShop(r.shop),
+        stage: mapped.stage,
+        contacted: mapped.contacted,
+        visitStatus: mapped.visitStatus,
+        converted: mapped.converted,
       });
     }
 
@@ -117,7 +143,10 @@ export async function POST(req: Request) {
             budget: v.budget,
             preferredArea: v.preferredArea,
             interest: v.interest,
-            stage: "new",
+            stage: v.stage,
+            contacted: v.contacted,
+            visitStatus: v.visitStatus,
+            converted: v.converted,
             uploadBatchId: batchId,
             uploadedById: me.id,
           },

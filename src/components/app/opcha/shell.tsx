@@ -106,26 +106,29 @@ const L: Record<ViewKey, string> = {
   profile: "nav.profile",
 };
 
+// Simplified 2-part app (boss direction, Dec 2026): Tasks + Leads only.
+// Meetings/Notices/Dashboards stay reachable from "More" for admin/ops but
+// are no longer primary flows. Everyone lands on a simple 4-button surface.
 const NAV: Record<Role, { tabs: ViewKey[]; more: ViewKey[] }> = {
   member: {
-    tabs: ["today", "my-tasks", "notices", "meetings", "profile"],
+    tabs: ["today", "my-tasks", "leads", "profile"],
     more: [],
   },
   sales: {
-    tabs: ["sales-home", "leads", "notices", "profile"],
-    more: ["meetings"],
+    tabs: ["sales-home", "leads", "today", "profile"],
+    more: [],
   },
   ops: {
-    tabs: ["leads", "upload", "lead-dash", "notices", "profile"],
-    more: ["meetings"],
+    tabs: ["leads", "upload", "today", "profile"],
+    more: ["lead-dash", "reports"],
   },
   admin: {
-    tabs: ["admin-dash", "team", "leads", "reports"],
-    more: ["lead-dash", "upload", "assign-task", "meetings", "notices", "users", "profile"],
+    tabs: ["admin-dash", "leads", "today", "reports"],
+    more: ["assign-task", "upload", "lead-dash", "users", "profile"],
   },
   viewer: {
-    tabs: ["admin-dash", "lead-dash", "reports", "notices", "profile"],
-    more: [],
+    tabs: ["admin-dash", "leads", "reports", "profile"],
+    more: ["lead-dash"],
   },
 };
 

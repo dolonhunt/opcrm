@@ -31,7 +31,7 @@ const CHUNK = 200;
 
 const EXAMPLE_CSV = "name,phone,source,note\nKarim Uddin,01712345678,facebook,Asked for price\nRina Akter,01812345679,website,";
 
-type FieldKey = "name" | "phone" | "source" | "note" | "budget" | "shop" | "area" | "email";
+type FieldKey = "name" | "phone" | "source" | "note" | "budget" | "shop" | "area" | "email" | "status" | "occupation" | "assignedName";
 
 const HEADER_ALIASES: Record<FieldKey, string[]> = {
   name: ["name", "naam", "নাম", "full name", "lead name", "姓名"],
@@ -41,8 +41,12 @@ const HEADER_ALIASES: Record<FieldKey, string[]> = {
   // Meta Instant Form export / master-sheet columns:
   budget: ["what_is_your_investment_budget?", "investment budget", "budget", "investment"],
   shop: ["do_you_own_a_shop_or_can_you_rent_one?", "own or rent", "shop", "own a shop"],
-  area: ["preferred_area", "preferred area", "area", "location"],
+  area: ["preferred_area", "preferred area", "area", "location", "interested location"],
   email: ["email", "email address", "mail"],
+  // Legacy tracker sheet columns:
+  status: ["status"],
+  occupation: ["occupation"],
+  assignedName: ["assigned to", "assigned person (comment)", "assigned person"],
 };
 
 interface ImportResult {
@@ -64,6 +68,9 @@ interface PreviewRow {
   shop: string;
   area: string;
   email: string;
+  sheetStatus: string;
+  occupation: string;
+  assignedName: string;
   status: PreviewStatus;
 }
 
@@ -119,6 +126,9 @@ function detect(firstRow: string[]): { mapping: Record<FieldKey, string>; hasHea
     shop: find(HEADER_ALIASES.shop),
     area: find(HEADER_ALIASES.area),
     email: find(HEADER_ALIASES.email),
+    status: find(HEADER_ALIASES.status),
+    occupation: find(HEADER_ALIASES.occupation),
+    assignedName: find(HEADER_ALIASES.assignedName),
   };
   const anyHit = Object.values(idx).some((v) => v >= 0);
   const phoneInFirst = firstRow.some((c) => normPhone(c) !== null);
@@ -133,6 +143,9 @@ function detect(firstRow: string[]): { mapping: Record<FieldKey, string>; hasHea
       shop: idx.shop >= 0 ? String(idx.shop) : "",
       area: idx.area >= 0 ? String(idx.area) : "",
       email: idx.email >= 0 ? String(idx.email) : "",
+      status: idx.status >= 0 ? String(idx.status) : "",
+      occupation: idx.occupation >= 0 ? String(idx.occupation) : "",
+      assignedName: idx.assignedName >= 0 ? String(idx.assignedName) : "",
     },
     hasHeader,
   };
@@ -206,7 +219,7 @@ export function UploadScreen(_props: ScreenProps) {
   const [step, setStep] = useState<"input" | "map" | "preview" | "result">("input");
   const [paste, setPaste] = useState("");
   const [dataRows, setDataRows] = useState<string[][]>([]);
-  const [mapping, setMapping] = useState<Record<FieldKey, string>>({ name: "0", phone: "1", source: "", note: "", budget: "", shop: "", area: "", email: "" });
+  const [mapping, setMapping] = useState<Record<FieldKey, string>>({ name: "0", phone: "1", source: "", note: "", budget: "", shop: "", area: "", email: "", status: "", occupation: "", assignedName: "" });
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [showSkipped, setShowSkipped] = useState(false);
@@ -250,6 +263,9 @@ export function UploadScreen(_props: ScreenProps) {
       shop: mapping.shop === "" ? -1 : Number(mapping.shop),
       area: mapping.area === "" ? -1 : Number(mapping.area),
       email: mapping.email === "" ? -1 : Number(mapping.email),
+      status: mapping.status === "" ? -1 : Number(mapping.status),
+      occupation: mapping.occupation === "" ? -1 : Number(mapping.occupation),
+      assignedName: mapping.assignedName === "" ? -1 : Number(mapping.assignedName),
     };
     const seen = new Set<string>();
     return dataRows.map((r) => {
@@ -261,6 +277,9 @@ export function UploadScreen(_props: ScreenProps) {
       const shop = idx.shop >= 0 ? (r[idx.shop] ?? "").trim() : "";
       const area = idx.area >= 0 ? (r[idx.area] ?? "").trim() : "";
       const email = idx.email >= 0 ? (r[idx.email] ?? "").trim() : "";
+      const sheetStatus = idx.status >= 0 ? (r[idx.status] ?? "").trim() : "";
+      const occupation = idx.occupation >= 0 ? (r[idx.occupation] ?? "").trim() : "";
+      const assignedName = idx.assignedName >= 0 ? (r[idx.assignedName] ?? "").trim() : "";
       let status: PreviewStatus = "valid";
       if (!name) status = "invalid";
       else {
@@ -269,7 +288,7 @@ export function UploadScreen(_props: ScreenProps) {
         else if (seen.has(norm)) status = "dup_in_file";
         else seen.add(norm);
       }
-      return { name, phone, source, note, budget, shop, area, email, status };
+      return { name, phone, source, note, budget, shop, area, email, sheetStatus, occupation, assignedName, status };
     });
   }, [dataRows, mapping]);
 
@@ -298,6 +317,9 @@ export function UploadScreen(_props: ScreenProps) {
           preferredArea: p.area || undefined,
           email: p.email || undefined,
           shop: p.shop || undefined,
+          status: p.sheetStatus || undefined,
+          occupation: p.occupation || undefined,
+          assignedName: p.assignedName || undefined,
         }));
       for (let i = 0; i < sendable.length; i += CHUNK) {
         const res = await api<ImportResult>("/leads/import", {
@@ -437,6 +459,27 @@ export function UploadScreen(_props: ScreenProps) {
               label="Email"
               value={mapping.email}
               onChange={(v) => setMapping((m) => ({ ...m, email: v }))}
+              cols={cols}
+              dataRows={dataRows}
+            />
+            <FieldSelect
+              label="Status (sheet)"
+              value={mapping.status}
+              onChange={(v) => setMapping((m) => ({ ...m, status: v }))}
+              cols={cols}
+              dataRows={dataRows}
+            />
+            <FieldSelect
+              label="Occupation"
+              value={mapping.occupation}
+              onChange={(v) => setMapping((m) => ({ ...m, occupation: v }))}
+              cols={cols}
+              dataRows={dataRows}
+            />
+            <FieldSelect
+              label="Assigned person"
+              value={mapping.assignedName}
+              onChange={(v) => setMapping((m) => ({ ...m, assignedName: v }))}
               cols={cols}
               dataRows={dataRows}
             />
