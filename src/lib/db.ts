@@ -1,43 +1,34 @@
 import { PrismaClient } from "@prisma/client";
-import { copyFileSync, existsSync } from "fs";
-import path from "path";
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined
 }
 
 /**
- * Resolve the SQLite database URL for the current environment.
+ * Resolve the database URL for the current environment.
  *
- * Local dev : DATABASE_URL from .env (file:../db/opcha.db, relative to prisma/).
- * Vercel    : the serverless filesystem is read-only except /tmp — hydrate a
- *             writable copy of the bundled seed db (db/opcha.db, shipped via
- *             outputFileTracingIncludes) into /tmp on first access.
+ * Production (Vercel + Neon Postgres): DATABASE_URL comes from the Neon
+ * integration (pooled). Some Vercel integrations expose POSTGRES_URL /
+ * POSTGRES_PRISMA_URL instead, so fall back to those when DATABASE_URL is
+ * not a Postgres URL. Local dev continues to use .env.
  */
 function resolveDatabaseUrl(): string {
-  if (process.env.VERCEL === "1") {
-    const tmpDb = "/tmp/opcha.db";
-    if (!existsSync(tmpDb)) {
-      const candidates = [
-        path.join(process.cwd(), "db", "opcha.db"),
-        path.join(process.cwd(), "..", "db", "opcha.db"),
-        path.join(process.cwd(), "../../db", "opcha.db"),
-        "db/opcha.db",
-      ];
-      for (const seed of candidates) {
-        try {
-          if (existsSync(seed)) {
-            copyFileSync(seed, tmpDb);
-            break;
-          }
-        } catch {
-          // try the next candidate path
-        }
+  const candidates = [
+    process.env.DATABASE_URL,
+    process.env.POSTGRES_PRISMA_URL,
+    process.env.POSTGRES_URL,
+    process.env.POSTGRES_URL_NON_POOLING,
+  ];
+  for (const candidate of candidates) {
+    if (candidate && /^(postgresql|postgres):\/\//.test(candidate)) {
+      if (!process.env.DATABASE_URL_UNPOOLED) {
+        process.env.DATABASE_URL_UNPOOLED =
+          process.env.POSTGRES_URL_NON_POOLING ?? candidate;
       }
+      return candidate;
     }
-    return `file:${tmpDb}`;
   }
-  return process.env.DATABASE_URL ?? "file:db/opcha.db";
+  return process.env.DATABASE_URL ?? "";
 }
 
 process.env.DATABASE_URL = resolveDatabaseUrl();
