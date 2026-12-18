@@ -7,7 +7,7 @@ import { fail, ok } from "@/lib/opcha/http";
 
 export async function GET(req: Request) {
   try {
-    await requireUser(["admin", "ops", "viewer"]);
+    await requireUser(["admin"]); // boss-only overview (simplified model)
     const url = new URL(req.url);
     const daysParam = Number(url.searchParams.get("days") ?? "30");
     const days = Number.isFinite(daysParam) && daysParam > 0 && daysParam <= 365 ? daysParam : 30;

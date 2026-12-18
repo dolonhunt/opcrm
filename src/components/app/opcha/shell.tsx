@@ -119,12 +119,14 @@ const NAV: Record<Role, { tabs: ViewKey[]; more: ViewKey[] }> = {
     more: [],
   },
   ops: {
-    tabs: ["leads", "upload", "today", "profile"],
+    // Legacy role kept accessible for existing accounts; new team =
+    // admin (you, uploads everything) + sales (own leads only).
+    tabs: ["leads", "today", "profile"],
     more: ["lead-dash", "reports"],
   },
   admin: {
-    tabs: ["admin-dash", "leads", "today", "reports"],
-    more: ["assign-task", "upload", "lead-dash", "users", "profile"],
+    tabs: ["admin-dash", "leads", "upload", "reports"],
+    more: ["today", "assign-task", "lead-dash", "users", "profile"],
   },
   viewer: {
     tabs: ["admin-dash", "leads", "reports", "profile"],

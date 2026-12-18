@@ -66,7 +66,7 @@ function stageFromSheetStatus(status?: string): { stage: string; contacted: bool
 
 export async function POST(req: Request) {
   try {
-    const me = await requireUser(["ops", "admin"]);
+    const me = await requireUser(["admin"]); // boss-only upload (simplified model)
     const body = Body.parse(await readJson(req));
 
     const invalidRows: InvalidRow[] = [];

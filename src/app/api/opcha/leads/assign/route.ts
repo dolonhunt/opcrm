@@ -21,7 +21,7 @@ const Body = z
 
 export async function POST(req: Request) {
   try {
-    const me = await requireUser(["ops", "admin"]);
+    const me = await requireUser(["admin"]); // boss-only assignment (simplified model)
     const body = Body.parse(await readJson(req));
 
     const targets = body.roundRobin?.length ? body.roundRobin : body.ownerId ? [body.ownerId] : [];
