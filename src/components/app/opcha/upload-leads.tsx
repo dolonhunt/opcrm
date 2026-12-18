@@ -31,13 +31,18 @@ const CHUNK = 200;
 
 const EXAMPLE_CSV = "name,phone,source,note\nKarim Uddin,01712345678,facebook,Asked for price\nRina Akter,01812345679,website,";
 
-type FieldKey = "name" | "phone" | "source" | "note";
+type FieldKey = "name" | "phone" | "source" | "note" | "budget" | "shop" | "area" | "email";
 
 const HEADER_ALIASES: Record<FieldKey, string[]> = {
   name: ["name", "naam", "নাম", "full name", "lead name", "姓名"],
   phone: ["phone", "mobile", "number", "phone number", "contact", "ফোন", "মোবাইল", "电话", "手机", "号码"],
   source: ["source", "channel", "সোর্স", "来源"],
   note: ["note", "notes", "remark", "comment", "নোট", "মন্তব্য", "备注"],
+  // Meta Instant Form export / master-sheet columns:
+  budget: ["what_is_your_investment_budget?", "investment budget", "budget", "investment"],
+  shop: ["do_you_own_a_shop_or_can_you_rent_one?", "own or rent", "shop", "own a shop"],
+  area: ["preferred_area", "preferred area", "area", "location"],
+  email: ["email", "email address", "mail"],
 };
 
 interface ImportResult {
@@ -55,6 +60,10 @@ interface PreviewRow {
   phone: string;
   source: string;
   note: string;
+  budget: string;
+  shop: string;
+  area: string;
+  email: string;
   status: PreviewStatus;
 }
 
@@ -106,6 +115,10 @@ function detect(firstRow: string[]): { mapping: Record<FieldKey, string>; hasHea
     phone: find(HEADER_ALIASES.phone),
     source: find(HEADER_ALIASES.source),
     note: find(HEADER_ALIASES.note),
+    budget: find(HEADER_ALIASES.budget),
+    shop: find(HEADER_ALIASES.shop),
+    area: find(HEADER_ALIASES.area),
+    email: find(HEADER_ALIASES.email),
   };
   const anyHit = Object.values(idx).some((v) => v >= 0);
   const phoneInFirst = firstRow.some((c) => normPhone(c) !== null);
@@ -116,6 +129,10 @@ function detect(firstRow: string[]): { mapping: Record<FieldKey, string>; hasHea
       phone: idx.phone >= 0 ? String(idx.phone) : "1",
       source: idx.source >= 0 ? String(idx.source) : "",
       note: idx.note >= 0 ? String(idx.note) : "",
+      budget: idx.budget >= 0 ? String(idx.budget) : "",
+      shop: idx.shop >= 0 ? String(idx.shop) : "",
+      area: idx.area >= 0 ? String(idx.area) : "",
+      email: idx.email >= 0 ? String(idx.email) : "",
     },
     hasHeader,
   };
@@ -189,7 +206,7 @@ export function UploadScreen(_props: ScreenProps) {
   const [step, setStep] = useState<"input" | "map" | "preview" | "result">("input");
   const [paste, setPaste] = useState("");
   const [dataRows, setDataRows] = useState<string[][]>([]);
-  const [mapping, setMapping] = useState<Record<FieldKey, string>>({ name: "0", phone: "1", source: "", note: "" });
+  const [mapping, setMapping] = useState<Record<FieldKey, string>>({ name: "0", phone: "1", source: "", note: "", budget: "", shop: "", area: "", email: "" });
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [showSkipped, setShowSkipped] = useState(false);
@@ -229,6 +246,10 @@ export function UploadScreen(_props: ScreenProps) {
       phone: mapping.phone === "" ? -1 : Number(mapping.phone),
       source: mapping.source === "" ? -1 : Number(mapping.source),
       note: mapping.note === "" ? -1 : Number(mapping.note),
+      budget: mapping.budget === "" ? -1 : Number(mapping.budget),
+      shop: mapping.shop === "" ? -1 : Number(mapping.shop),
+      area: mapping.area === "" ? -1 : Number(mapping.area),
+      email: mapping.email === "" ? -1 : Number(mapping.email),
     };
     const seen = new Set<string>();
     return dataRows.map((r) => {
@@ -236,6 +257,10 @@ export function UploadScreen(_props: ScreenProps) {
       const phone = (r[idx.phone] ?? "").trim();
       const source = idx.source >= 0 ? (r[idx.source] ?? "").trim() : "";
       const note = idx.note >= 0 ? (r[idx.note] ?? "").trim() : "";
+      const budget = idx.budget >= 0 ? (r[idx.budget] ?? "").trim() : "";
+      const shop = idx.shop >= 0 ? (r[idx.shop] ?? "").trim() : "";
+      const area = idx.area >= 0 ? (r[idx.area] ?? "").trim() : "";
+      const email = idx.email >= 0 ? (r[idx.email] ?? "").trim() : "";
       let status: PreviewStatus = "valid";
       if (!name) status = "invalid";
       else {
@@ -244,7 +269,7 @@ export function UploadScreen(_props: ScreenProps) {
         else if (seen.has(norm)) status = "dup_in_file";
         else seen.add(norm);
       }
-      return { name, phone, source, note, status };
+      return { name, phone, source, note, budget, shop, area, email, status };
     });
   }, [dataRows, mapping]);
 
@@ -269,6 +294,10 @@ export function UploadScreen(_props: ScreenProps) {
           phone: p.phone,
           source: p.source || undefined,
           note: p.note || undefined,
+          budget: p.budget || undefined,
+          preferredArea: p.area || undefined,
+          email: p.email || undefined,
+          shop: p.shop || undefined,
         }));
       for (let i = 0; i < sendable.length; i += CHUNK) {
         const res = await api<ImportResult>("/leads/import", {
@@ -380,6 +409,34 @@ export function UploadScreen(_props: ScreenProps) {
               label={t("u.noteCol")}
               value={mapping.note}
               onChange={(v) => setMapping((m) => ({ ...m, note: v }))}
+              cols={cols}
+              dataRows={dataRows}
+            />
+            <FieldSelect
+              label="Investment budget"
+              value={mapping.budget}
+              onChange={(v) => setMapping((m) => ({ ...m, budget: v }))}
+              cols={cols}
+              dataRows={dataRows}
+            />
+            <FieldSelect
+              label="Own / rent shop"
+              value={mapping.shop}
+              onChange={(v) => setMapping((m) => ({ ...m, shop: v }))}
+              cols={cols}
+              dataRows={dataRows}
+            />
+            <FieldSelect
+              label="Preferred area"
+              value={mapping.area}
+              onChange={(v) => setMapping((m) => ({ ...m, area: v }))}
+              cols={cols}
+              dataRows={dataRows}
+            />
+            <FieldSelect
+              label="Email"
+              value={mapping.email}
+              onChange={(v) => setMapping((m) => ({ ...m, email: v }))}
               cols={cols}
               dataRows={dataRows}
             />

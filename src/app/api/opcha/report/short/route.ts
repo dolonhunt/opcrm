@@ -88,6 +88,8 @@ export async function GET(req: Request) {
     });
 
     const totals = {
+      userId: "",
+      name: "",
       conducted: rows.reduce((a, r) => a + r.conducted, 0),
       answered: rows.reduce((a, r) => a + r.answered, 0),
       visitTomorrow: rows.reduce((a, r) => a + r.visitTomorrow, 0),

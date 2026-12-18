@@ -14,6 +14,11 @@ const Row = z.object({
   phone: z.string().trim().min(1).max(40),
   source: z.string().trim().max(60).optional(),
   note: z.string().trim().max(500).optional(),
+  // Richer lead fields (Meta Instant Form export / our master sheet):
+  budget: z.string().trim().max(60).optional(),
+  preferredArea: z.string().trim().max(120).optional(),
+  email: z.string().trim().max(120).optional(),
+  shop: z.string().trim().max(80).optional(),
 });
 
 const Body = z.object({
@@ -27,13 +32,39 @@ interface InvalidRow {
   reason: "invalid_phone" | "dup_in_file";
 }
 
+function buildNote(r: {
+  note?: string;
+  budget?: string;
+  preferredArea?: string;
+  email?: string;
+}): string | null {
+  const parts = [r.note?.trim(), r.budget ? `Budget: ${r.budget}` : "", r.preferredArea ? `Area: ${r.preferredArea}` : "", r.email ? `Email: ${r.email}` : ""].filter(Boolean);
+  const joined = parts.join(" | ");
+  return joined ? joined.slice(0, 500) : null;
+}
+
+function interestFromShop(shop?: string): string | null {
+  const s = (shop || "").toLowerCase();
+  if (s.includes("own")) return "hot";
+  if (s.includes("rent")) return "warm";
+  return null;
+}
+
 export async function POST(req: Request) {
   try {
     const me = await requireUser(["ops", "admin"]);
     const body = Body.parse(await readJson(req));
 
     const invalidRows: InvalidRow[] = [];
-    const valid: { name: string; phoneNorm: string; source: string | undefined; note: string | undefined }[] = [];
+    const valid: {
+      name: string;
+      phoneNorm: string;
+      source: string | undefined;
+      note: string | null;
+      budget: string | null;
+      preferredArea: string | null;
+      interest: string | null;
+    }[] = [];
     const seen = new Set<string>();
 
     for (let i = 0; i < body.rows.length; i++) {
@@ -48,7 +79,15 @@ export async function POST(req: Request) {
         continue;
       }
       seen.add(phoneNorm);
-      valid.push({ name: r.name, phoneNorm, source: r.source, note: r.note });
+      valid.push({
+        name: r.name,
+        phoneNorm,
+        source: r.source,
+        note: buildNote(r),
+        budget: r.budget?.trim() ? r.budget.trim().slice(0, 60) : null,
+        preferredArea: r.preferredArea?.trim() ? r.preferredArea.trim().slice(0, 120) : null,
+        interest: interestFromShop(r.shop),
+      });
     }
 
     const existing = valid.length
@@ -74,7 +113,10 @@ export async function POST(req: Request) {
             phone: "0" + v.phoneNorm.slice(4), // local display form 0XXXXXXXXXX
             name: v.name,
             source: v.source && v.source.length > 0 ? v.source : "upload",
-            note: v.note && v.note.length > 0 ? v.note : null,
+            note: v.note,
+            budget: v.budget,
+            preferredArea: v.preferredArea,
+            interest: v.interest,
             stage: "new",
             uploadBatchId: batchId,
             uploadedById: me.id,

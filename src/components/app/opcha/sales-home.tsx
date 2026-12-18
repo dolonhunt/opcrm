@@ -67,17 +67,20 @@ export function SalesHomeScreen({ user }: ScreenProps) {
   const [loading, setLoading] = useState(true);
   const [sheetLead, setSheetLead] = useState<LeadDetail | null>(null);
   const [logOpen, setLogOpen] = useState(false);
+  // Keep the toast string stable: the i18n translator identity changes on
+  // re-renders, which would otherwise re-trigger the load effect forever.
+  const errorMsg = t("c.error");
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       setData(await api<FollowupsBundle>("/followups"));
     } catch {
-      toast.error(t("c.error"));
+      toast.error(errorMsg);
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [errorMsg]);
 
   useEffect(() => {
     void load();

@@ -57,10 +57,18 @@ export async function createSession(userId: string): Promise<string> {
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000);
   await db.opSession.create({ data: { token, userId, expiresAt } });
   const jar = await cookies();
+  // Secure cookies are rejected over plain http://localhost, which breaks
+  // local `next start` sessions. Only require Secure in production AND
+  // when the app really is served over HTTPS (or explicitly forced).
+  const secure =
+    process.env.OPCHA_COOKIE_SECURE === "true" ||
+    (process.env.NODE_ENV === "production" &&
+      process.env.OPCHA_COOKIE_SECURE !== "false" &&
+      (process.env.NEXT_PUBLIC_APP_URL?.startsWith("https://") ?? false));
   jar.set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure,
     path: "/",
     maxAge: SESSION_DAYS * 86400,
   });
