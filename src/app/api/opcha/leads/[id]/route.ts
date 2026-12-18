@@ -36,6 +36,7 @@ function serializeLead(l: LeadRecord, names: Names): Lead & {
     lastContactAt: l.lastContactAt?.toISOString() ?? null,
     nextFollowUpAt: l.nextFollowUpAt?.toISOString() ?? null,
     interest: l.interest as Lead["interest"],
+    priority: l.priority,
     budget: l.budget,
     preferredArea: l.preferredArea,
     visitDate: l.visitDate,
@@ -53,10 +54,9 @@ function serializeLead(l: LeadRecord, names: Names): Lead & {
   };
 }
 
-/** Sales may only see leads they own, collaborate on, or unclaimed ones. */
+/** Simplified model: sales may only see leads assigned to them (owner or collaborator). */
 function canSeeLead(lead: LeadRecord, me: { id: string }): boolean {
   if (lead.ownerId === me.id) return true;
-  if (lead.ownerId === null) return true;
   return (JSON.parse(lead.collaborators) as string[]).includes(me.id);
 }
 
@@ -70,6 +70,7 @@ const PatchBody = z.object({
   visitStatus: z.enum(["planned", "done", "rescheduled", "no_show"]).nullable().optional(),
   visitHostId: z.string().nullable().optional(),
   converted: z.enum(["pending", "yes", "no"]).nullable().optional(),
+  priority: z.boolean().optional(), // boss-only star (enforced below)
   lostReason: z.string().max(300).nullable().optional(),
   nextFollowUpAt: z.iso.datetime().nullable().optional(),
   note: z.string().max(1000).nullable().optional(),
@@ -118,6 +119,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     const lead = await db.opLead.findUnique({ where: { id } });
     if (!lead) throw new ApiError(404, "not_found");
     if (me.role === "sales" && !canSeeLead(lead, me)) throw new ApiError(403, "forbidden");
+    // Priority marking is the boss's eye only.
+    if (body.priority !== undefined && me.role !== "admin") throw new ApiError(403, "forbidden");
 
     const data: Prisma.OpLeadUncheckedUpdateInput = {};
     if (body.stage !== undefined) data.stage = body.stage;
@@ -129,6 +132,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     if (body.visitStatus !== undefined) data.visitStatus = body.visitStatus;
     if (body.visitHostId !== undefined) data.visitHostId = body.visitHostId;
     if (body.converted !== undefined) data.converted = body.converted;
+    if (body.priority !== undefined) data.priority = body.priority;
     if (body.lostReason !== undefined) data.lostReason = body.lostReason;
     if (body.note !== undefined) data.note = body.note;
     if (body.nextFollowUpAt !== undefined) {
@@ -179,6 +183,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       ["visitStatus", lead.visitStatus, updated.visitStatus],
       ["visitHostId", lead.visitHostId, updated.visitHostId],
       ["converted", lead.converted, updated.converted],
+      ["priority", lead.priority, updated.priority],
       ["convertedAt", iso(lead.convertedAt), iso(updated.convertedAt)],
       ["lostReason", lead.lostReason, updated.lostReason],
       ["nextFollowUpAt", iso(lead.nextFollowUpAt), iso(updated.nextFollowUpAt)],

@@ -35,6 +35,7 @@ function serializeLead(l: LeadRecord, names: Names): Lead & {
     lastContactAt: l.lastContactAt?.toISOString() ?? null,
     nextFollowUpAt: l.nextFollowUpAt?.toISOString() ?? null,
     interest: l.interest as Lead["interest"],
+    priority: l.priority,
     budget: l.budget,
     preferredArea: l.preferredArea,
     visitDate: l.visitDate,

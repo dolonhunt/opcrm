@@ -109,8 +109,11 @@ function LeadListItem({
 
   const content = (
     <div className="min-w-0 flex-1">
-      <p className="truncate text-sm font-medium">{lead.name}</p>
-      <p className="text-xs text-muted-foreground">{prettyPhone(lead.phone)}</p>
+      <p className="truncate text-sm font-medium">
+        {lead.priority ? <span aria-label="Priority" className="mr-1 text-amber-500">★</span> : null}
+        {lead.name}
+      </p>
+      <p className="text-xs text-muted-foreground">{prettyPhone(lead.phone)}{lead.budget ? ` · ${lead.budget}` : ""}{lead.preferredArea ? ` · ${lead.preferredArea}` : ""}</p>
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
         <StageBadge stage={lead.stage} />
         {lead.interest ? <InterestBadge interest={lead.interest} /> : null}
@@ -592,7 +595,7 @@ function AssignSheet({
 export function LeadsScreen({ user }: ScreenProps) {
   const { t, fmtDate } = useI18n();
   const nav = useOpchaNav();
-  const isMgr = user.role === "admin" || user.role === "ops";
+  const isMgr = user.role === "admin"; // boss-only: assign + priority (simplified model)
   const canLog = user.role === "sales" || user.role === "admin" || user.role === "ops";
 
   const [q, setQ] = useState("");
@@ -601,6 +604,8 @@ export function LeadsScreen({ user }: ScreenProps) {
   const [interestF, setInterestF] = useState("");
   const [outcomeF, setOutcomeF] = useState("");
   const [overdueF, setOverdueF] = useState(false);
+  const [priorityF, setPriorityF] = useState(false);
+  const [unassignedF, setUnassignedF] = useState(false);
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Paged<LeadDetail> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -632,6 +637,8 @@ export function LeadsScreen({ user }: ScreenProps) {
       if (interestF) params.set("interest", interestF);
       if (outcomeF) params.set("outcome", outcomeF);
       if (overdueF) params.set("overdue", "1");
+      if (priorityF) params.set("priority", "1");
+      if (unassignedF) params.set("unassigned", "1");
       params.set("page", String(page));
       setData(await api<Paged<LeadDetail>>(`/leads?${params.toString()}`));
     } catch {
@@ -639,7 +646,7 @@ export function LeadsScreen({ user }: ScreenProps) {
     } finally {
       setLoading(false);
     }
-  }, [qDeb, stageF, interestF, outcomeF, overdueF, page, t]);
+  }, [qDeb, stageF, interestF, outcomeF, overdueF, priorityF, unassignedF, page, t]);
 
   useEffect(() => {
     void loadList();
@@ -707,8 +714,30 @@ export function LeadsScreen({ user }: ScreenProps) {
           </Button>
           {lead ? (
             <div className="min-w-0 flex-1">
-              <h2 className="truncate text-base font-semibold leading-tight">{lead.name}</h2>
-              <p className="text-xs text-muted-foreground">{prettyPhone(lead.phone)}</p>
+              <h2 className="truncate text-base font-semibold leading-tight">
+                {lead.priority ? <span className="mr-1 text-amber-500" aria-label="Priority">★</span> : null}
+                {lead.name}
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                {prettyPhone(lead.phone)}
+                {user.role === "admin" ? (
+                  <button
+                    type="button"
+                    className="ml-2 font-medium text-amber-600 underline underline-offset-2"
+                    onClick={async () => {
+                      try {
+                        await api(`/leads/${lead.id}`, { method: "PATCH", json: { priority: !lead.priority } });
+                        void loadDetail(lead.id);
+                        void loadList();
+                      } catch (e) {
+                        toastApiError(e, t);
+                      }
+                    }}
+                  >
+                    {lead.priority ? "★ Priority — tap to remove" : "☆ Mark Priority"}
+                  </button>
+                ) : null}
+              </p>
             </div>
           ) : (
             <div className="flex-1">
@@ -830,74 +859,48 @@ export function LeadsScreen({ user }: ScreenProps) {
         ) : null}
       </div>
 
+      {/* Quick views (minimal): All · ★ Priority · Overdue · Hot (+ Unassigned for boss) */}
+      <div className="flex gap-1.5 overflow-x-auto pb-1">
+        <Chip
+          active={!priorityF && !overdueF && interestF === "" && !unassignedF}
+          label={t("c.all")}
+          onClick={() => { setPriorityF(false); setOverdueF(false); setInterestF(""); setUnassignedF(false); setPage(1); }}
+        />
+        <Chip
+          active={priorityF}
+          label="★ Priority"
+          onClick={() => { setPriorityF(!priorityF); setPage(1); }}
+        />
+        <Chip
+          active={overdueF}
+          label={t("c.overdue")}
+          onClick={() => { setOverdueF(!overdueF); setPage(1); }}
+        />
+        <Chip
+          active={interestF === "hot"}
+          label={t("lead.interest_hot")}
+          onClick={() => { setInterestF(interestF === "hot" ? "" : "hot"); setPage(1); }}
+        />
+        {user.role === "admin" ? (
+          <Chip
+            active={unassignedF}
+            label={t("l.unassigned")}
+            onClick={() => { setUnassignedF(!unassignedF); setPage(1); }}
+          />
+        ) : null}
+      </div>
       <div className="flex gap-1.5 overflow-x-auto pb-1">
         <Chip
           active={stageF === ""}
-          label={t("c.all")}
-          onClick={() => {
-            setStageF("");
-            setPage(1);
-          }}
+          label="Stage: All"
+          onClick={() => { setStageF(""); setPage(1); }}
         />
         {LEAD_STAGES.map((s) => (
           <Chip
             key={s}
             active={stageF === s}
             label={t(`lead.stage_${s}`)}
-            onClick={() => {
-              setStageF(stageF === s ? "" : s);
-              setPage(1);
-            }}
-          />
-        ))}
-      </div>
-      <div className="flex gap-1.5 overflow-x-auto pb-1">
-        <Chip
-          active={interestF === ""}
-          label={t("c.all")}
-          onClick={() => {
-            setInterestF("");
-            setPage(1);
-          }}
-        />
-        {INTERESTS.map((i) => (
-          <Chip
-            key={i}
-            active={interestF === i}
-            label={t(`lead.interest_${i}`)}
-            onClick={() => {
-              setInterestF(interestF === i ? "" : i);
-              setPage(1);
-            }}
-          />
-        ))}
-        <Chip
-          active={overdueF}
-          label={t("c.overdue")}
-          onClick={() => {
-            setOverdueF(!overdueF);
-            setPage(1);
-          }}
-        />
-      </div>
-      <div className="flex gap-1.5 overflow-x-auto pb-1">
-        <Chip
-          active={outcomeF === ""}
-          label={t("c.all")}
-          onClick={() => {
-            setOutcomeF("");
-            setPage(1);
-          }}
-        />
-        {CALL_OUTCOMES.map((o) => (
-          <Chip
-            key={o}
-            active={outcomeF === o}
-            label={t(`lead.outcome_${o}`)}
-            onClick={() => {
-              setOutcomeF(outcomeF === o ? "" : o);
-              setPage(1);
-            }}
+            onClick={() => { setStageF(stageF === s ? "" : s); setPage(1); }}
           />
         ))}
       </div>

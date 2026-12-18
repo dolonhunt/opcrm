@@ -38,6 +38,7 @@ function serializeLead(l: LeadRecord, names: Names): Lead & {
     lastContactAt: l.lastContactAt?.toISOString() ?? null,
     nextFollowUpAt: l.nextFollowUpAt?.toISOString() ?? null,
     interest: l.interest as Lead["interest"],
+    priority: l.priority,
     budget: l.budget,
     preferredArea: l.preferredArea,
     visitDate: l.visitDate,
@@ -70,6 +71,12 @@ export async function POST(req: Request) {
     const body = Body.parse(await readJson(req));
     const lead = await db.opLead.findUnique({ where: { id: body.leadId } });
     if (!lead) throw new ApiError(404, "not_found");
+    // Simplified model: sales log calls only on leads assigned to them.
+    if (me.role === "sales") {
+      const collaborators = JSON.parse(lead.collaborators) as string[];
+      const assigned = lead.ownerId === me.id || collaborators.includes(me.id);
+      if (!assigned) throw new ApiError(403, "forbidden");
+    }
 
     const isFinal = (FINAL_STAGES as readonly string[]).includes(lead.stage);
     if (!isFinal && body.outcome !== "wrong" && !body.nextFollowUpAt) {

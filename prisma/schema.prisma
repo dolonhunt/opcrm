@@ -96,6 +96,7 @@ model OpLead {
   lastContactAt  DateTime?
   nextFollowUpAt DateTime?
   interest        String? // hot | warm | cold | none
+  priority        Boolean  @default(false) // admin-marked priority lead (boss eye)
   budget          String?
   preferredArea   String?
   visitDate       String? // YYYY-MM-DD — visits are ALWAYS at Head Office (spec §4)
@@ -112,6 +113,7 @@ model OpLead {
   @@index([stage])
   @@index([visitStatus, visitDate])
   @@index([interest, stage])
+  @@index([priority, nextFollowUpAt])
 }
 
 model OpCall {

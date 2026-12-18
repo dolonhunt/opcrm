@@ -120,6 +120,7 @@ export interface Lead {
   lastContactAt: string | null;
   nextFollowUpAt: string | null;
   interest: Interest | null;
+  priority: boolean;
   budget: string | null;
   preferredArea: string | null;
   visitDate: string | null; // YYYY-MM-DD — visits are ALWAYS Head Office

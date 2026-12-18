@@ -76,6 +76,43 @@ export function LogCallSheet({
   const needFup = outcome !== "" && outcome !== "wrong";
   const canSave = outcome !== "" && (!needFup || followUp !== "");
 
+  // One-tap remark presets — mirrors the team sheet's short notes so sales
+  // never has to type long sentences after a call.
+  const REMARK_PRESETS = [
+    "Interested, will visit office",
+    "Interested, callback tomorrow",
+    "Asked for price/details on WhatsApp",
+    "User busy, need to reach later",
+    "Phone busy/no answer",
+    "Outside now, call at night 8-9PM",
+    "Wants to visit with partner/family",
+    "Budget confirmed, discussion continue",
+    "Not interested now",
+  ];
+  function appendPreset(text: string) {
+    setNote((n) => (n.trim() ? `${n.trim()} · ${text}` : text).slice(0, 500));
+  }
+  function quickVisit() {
+    const d = new Date(Date.now() + 86400000);
+    d.setHours(11, 0, 0, 0);
+    setFollowUp(d.toISOString());
+    setCustomVal(toLocalInput(d));
+    appendPreset("Visit planned tomorrow 11AM");
+  }
+  async function markConverted() {
+    try {
+      const res = await api<{ lead: LeadDetail }>(`/leads/${lead.id}`, {
+        method: "PATCH",
+        json: { converted: "yes" },
+      });
+      toast.success(t("lc.logged"));
+      onOpenChange(false);
+      onLogged(res.lead);
+    } catch (e) {
+      toastApiError(e, t);
+    }
+  }
+
   function quick(days: number) {
     const d = new Date(Date.now() + days * 86400000);
     setFollowUp(d.toISOString());
@@ -208,11 +245,41 @@ export function LogCallSheet({
             </p>
           </div>
 
-          {/* note */}
+          {/* quick actions: visit tomorrow / converted */}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={quickVisit}
+              className="min-h-[40px] rounded-full border border-cyan-500/40 bg-cyan-500/10 px-3 text-sm font-medium text-cyan-700"
+            >
+              Visit tomorrow 11AM
+            </button>
+            <button
+              type="button"
+              onClick={() => void markConverted()}
+              className="min-h-[40px] rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 text-sm font-medium text-emerald-700"
+            >
+              ✓ Converted
+            </button>
+          </div>
+
+          {/* note with one-tap presets (sheet-style remarks) */}
           <div>
             <Label className="text-xs text-muted-foreground" htmlFor="lc-note">
-              {t("c.note")} ({t("c.optional")})
+              Remarks ({t("c.optional")}) — tap a preset or type
             </Label>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {REMARK_PRESETS.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => appendPreset(p)}
+                  className="min-h-[36px] rounded-full border border-border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted"
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
             <Textarea
               id="lc-note"
               value={note}

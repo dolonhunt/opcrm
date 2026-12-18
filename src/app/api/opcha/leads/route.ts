@@ -35,6 +35,7 @@ function serializeLead(l: LeadRecord, names: Names): Lead & {
     lastContactAt: l.lastContactAt?.toISOString() ?? null,
     nextFollowUpAt: l.nextFollowUpAt?.toISOString() ?? null,
     interest: l.interest as Lead["interest"],
+    priority: l.priority,
     budget: l.budget,
     preferredArea: l.preferredArea,
     visitDate: l.visitDate,
@@ -63,16 +64,22 @@ export async function GET(req: Request) {
     const overdue = url.searchParams.get("overdue") === "1";
     const page = Math.max(1, Number(url.searchParams.get("page") ?? "1") || 1);
 
+    const priorityOnly = url.searchParams.get("priority") === "1";
+    const mineOnly =
+      url.searchParams.get("mine") === "1" ||
+      url.searchParams.get("scope") === "mine";
+    const unassignedOnly = url.searchParams.get("unassigned") === "1";
+
     const and: Prisma.OpLeadWhereInput[] = [];
     if (me.role === "sales") {
-      and.push({
-        OR: [
-          { ownerId: me.id },
-          { ownerId: null },
-          { collaborators: { contains: JSON.stringify(me.id) } },
-        ],
-      });
+      // Simplified model: sales sees ONLY leads assigned to them.
+      // (Unassigned leads stay invisible until the boss assigns them.)
+      and.push({ OR: [{ ownerId: me.id }, { collaborators: { contains: JSON.stringify(me.id) } }] });
+    } else if (mineOnly) {
+      and.push({ ownerId: me.id });
     }
+    if (unassignedOnly) and.push({ ownerId: null });
+    if (priorityOnly) and.push({ priority: true });
     if (q) and.push({ OR: [{ name: { contains: q } }, { phone: { contains: q } }] });
     if ((LEAD_STAGES as readonly string[]).includes(stage)) and.push({ stage });
     if ((INTERESTS as readonly string[]).includes(interest)) and.push({ interest });
@@ -86,7 +93,8 @@ export async function GET(req: Request) {
     const [rows, total] = await Promise.all([
       db.opLead.findMany({
         where,
-        orderBy: { updatedAt: "desc" },
+        // Priority leads first, then most recently updated (boss eye).
+        orderBy: [{ priority: "desc" }, { updatedAt: "desc" }],
         skip: (page - 1) * PAGE_SIZE,
         take: PAGE_SIZE,
       }),
