@@ -67,6 +67,11 @@ model OpLead {
   converted       String? // pending | yes | no
   convertedAt     DateTime?
   lostReason      String?
+  wasted          Boolean   @default(false) // sales marked the lead as wasted
+  wastedReason    String?
+  wastedById      String?
+  wastedAt        DateTime?
+  wastedReview    String? // pending | confirmed | restored (admin decision)
   createdAt       DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -74,6 +79,7 @@ model OpLead {
   @@index([stage])
   @@index([visitStatus, visitDate])
   @@index([interest, stage])
+  @@index([wasted, wastedReview])
   @@index([priority, nextFollowUpAt])
 }
 

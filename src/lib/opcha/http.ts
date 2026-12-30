@@ -29,8 +29,7 @@ export function fail(e: unknown) {
     );
   }
   console.error("[opcha] unhandled:", e);
-  // TEMP DEBUG: surface the message; revert before final
-  return NextResponse.json({ error: "server", detail: String(e).slice(0, 300) }, { status: 500 });
+  return NextResponse.json({ error: "server" }, { status: 500 });
 }
 
 export async function readJson(req: Request): Promise<unknown> {
