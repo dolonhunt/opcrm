@@ -17,15 +17,12 @@ export const DEMO_PASSWORD = "opcha2026";
 // (admin) and sales. In production these buttons stay hidden.
 const DEMO_ACCOUNTS: { email: string; name: string; role: string }[] = [
   { email: "hasnain@opcha.com", name: "Hasnain (Ops Lead)", role: "admin" },
-  { email: "jahid@opcha.com", name: "Jahid (Sales)", role: "sales" },
+  { email: "rimi@opcha.com", name: "Rimi (Sales)", role: "sales" },
 ];
 
 const ROLE_TONE: Record<string, string> = {
   admin: "bg-emerald-600 text-white",
-  ops: "bg-teal-600 text-white",
   sales: "bg-amber-600 text-white",
-  member: "bg-slate-600 text-white",
-  viewer: "bg-slate-400 text-white",
 };
 
 // Demo quick-login is exposed ONLY outside production or when explicitly

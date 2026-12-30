@@ -1,6 +1,7 @@
-// OP CHA CRM — data model (Op* tables only)
-// SQLite via Prisma. Local dev: db/opcha.db; on Vercel a /tmp copy is
-// hydrated from the bundled seed by src/lib/db.ts.
+// OP CHA Lead CRM — data model (Op* tables only, Postgres/Neon).
+// Two roles: admin = operation lead, sales = salesperson. Leads-only build:
+// tasks/daily-logs/meetings/notices are gone; leads gain the wasted-mark
+// fields reviewed by the operation lead.
 
 generator client {
   provider = "prisma-client-js"
@@ -17,7 +18,7 @@ model OpUser {
   name         String
   email        String       @unique
   phone        String?
-  role         String       @default("member") // admin | member | ops | sales | viewer
+  role         String       @default("sales") // admin (operation lead) | sales
   lang         String       @default("en") // bn | en | zh
   active       Boolean      @default(true)
   team         String?
@@ -36,46 +37,6 @@ model OpSession {
   user      OpUser   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
-}
-
-model OpTask {
-  id          String   @id @default(cuid())
-  title       String
-  description String?
-  assigneeId  String // OpUser.id
-  assignedById String?
-  source      String   @default("self") // self | assigned | unplanned | meeting
-  priority    Int      @default(2) // 1 (highest) .. 4
-  dueDate     String? // YYYY-MM-DD
-  date        String // working day this task belongs to (YYYY-MM-DD, Asia/Dhaka)
-  category    String   @default("general")
-  status      String   @default("planned") // planned | done | partial | not_done
-  progress    Int      @default(0) // 0..100
-  note        String?
-  failReason  String? // dependency | resource | client_delay | leave | priority_change | other
-  failNote   String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  @@index([assigneeId, date])
-  @@index([date])
-}
-
-model OpDailyLog {
-  id           String   @id @default(cuid())
-  userId       String
-  date         String // YYYY-MM-DD
-  morningAt    DateTime?
-  eveningAt    DateTime?
-  morningLate  Boolean  @default(false)
-  eveningLate  Boolean  @default(false)
-  nextDayPlan  String   @default("[]") // JSON [{title, priority}]
-  summary      String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-
-  @@unique([userId, date])
-  @@index([date])
 }
 
 model OpLead {
@@ -129,33 +90,6 @@ model OpCall {
 
   @@index([byId, at])
   @@index([leadId, at])
-}
-
-model OpMeeting {
-  id          String   @id @default(cuid())
-  title       String
-  date        DateTime
-  attendees   String   @default("[]") // JSON OpUser ids
-  agenda      String?
-  notes       String?
-  decisions   String?
-  actionItems String   @default("[]") // JSON [{text, ownerId, due, taskId?}]
-  createdById String
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-}
-
-model OpNotice {
-  id          String    @id @default(cuid())
-  title       String
-  body        String
-  priority    String    @default("normal") // normal | high | urgent
-  pinned      Boolean   @default(false)
-  expiresAt   DateTime?
-  readBy      String    @default("{}") // JSON {uid: ISO timestamp}
-  createdById String
-  createdAt   DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
 }
 
 model OpAuditLog {

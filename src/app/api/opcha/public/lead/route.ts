@@ -11,7 +11,7 @@
 //  - in-memory per-IP rate limit: 10 submissions / hour / IP, plus a global burst cap
 //  - dedupe: the phoneNorm IS the lead id — existing leads are reported as
 //    "already registered" without leaking any lead data (200 duplicate:true)
-import { db } from "@/lib/db";
+import { db, ensureSchema } from "@/lib/db";
 import { ApiError, fail, ok, readJson } from "@/lib/opcha/http";
 import { normPhone } from "@/lib/opcha/phone";
 import { z } from "zod";
@@ -53,6 +53,7 @@ function clientIp(req: Request): string {
 }
 
 export async function POST(req: Request) {
+  try { await ensureSchema(); } catch {}
   try {
     if (rateLimited(clientIp(req))) throw new ApiError(429, "rate_limited");
     const body = Body.parse(await readJson(req));

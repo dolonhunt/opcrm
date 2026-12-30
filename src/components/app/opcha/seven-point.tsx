@@ -18,6 +18,7 @@ export type LeadDetail = Lead & {
   ownerName?: string | null;
   hostName?: string | null;
   uploadedByName?: string | null;
+  wastedByName?: string | null;
 };
 
 /** Toast an API error, translating known module codes (err.<code>). */

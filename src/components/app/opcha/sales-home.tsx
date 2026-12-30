@@ -1,21 +1,17 @@
 "use client";
-// OP CHA module 2-b — sales home (spec §6): overdue follow-ups in red at the
-// top (tapping a card opens the log-call sheet directly), today's and
-// tomorrow's planned visits, and quick day stats. All data from
-// GET /api/opcha/followups.
+// OP CHA — the salesperson's home screen: ONLY their assigned leads.
+// Overdue follow-ups at the top in red (tap to open the lead), today's and
+// tomorrow's Head-Office visits, quick day stats and recent leads.
 import { useCallback, useEffect, useState } from "react";
-import { toast } from "sonner";
-import { CalendarCheck, ChevronRight, Clock } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { CalendarClock, ChevronRight, Phone } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { api } from "@/lib/opcha/client";
 import { useI18n } from "@/lib/opcha/i18n";
+import { FINAL_STAGES } from "@/lib/opcha/types";
+import type { LeadDetail, Paged } from "@/lib/opcha/types";
 import { prettyPhone } from "@/lib/opcha/phone";
-import { Badge, EmptyState, Section, SkeletonRows, StageBadge } from "./ui-bits";
-import type { ScreenProps } from "./shared";
 import { useOpchaNav } from "./nav";
-import { LogCallSheet } from "./log-call-sheet";
-import type { LeadDetail } from "./seven-point";
+import { EmptyState, InterestBadge, Section, SkeletonRows, StageBadge } from "./ui-bits";
 
 interface FollowupsBundle {
   overdue: { lead: LeadDetail; daysOverdue: number }[];
@@ -24,168 +20,159 @@ interface FollowupsBundle {
   stats: { myLeads: number; callsToday: number; answeredToday: number; overdueCount: number };
 }
 
-function StatCard({ value, label }: { value: number; label: string }) {
-  const { fmtNum } = useI18n();
+function StatTile({ label, value, tone }: { label: string; value: number; tone?: string }) {
   return (
-    <Card>
-      <CardContent className="p-4">
-        <p className="text-2xl font-bold tabular-nums">{fmtNum(value)}</p>
-        <p className="mt-0.5 text-xs text-muted-foreground">{label}</p>
-      </CardContent>
-    </Card>
+    <div className="flex flex-col rounded-xl border bg-background px-3 py-2.5">
+      <span className={`text-xl font-bold tabular-nums leading-7 ${tone ?? ""}`}>{value}</span>
+      <span className="text-[11px] font-medium leading-4 text-muted-foreground">{label}</span>
+    </div>
   );
 }
 
-function VisitCard({ lead, onOpen }: { lead: LeadDetail; onOpen: () => void }) {
-  const { t } = useI18n();
-  const host = lead.hostName;
+function LeadRow({ lead, onClick }: { lead: LeadDetail; onClick: () => void }) {
+  const { t, fmtDate } = useI18n();
+  const overdue =
+    Boolean(lead.nextFollowUpAt) &&
+    new Date(lead.nextFollowUpAt as string).getTime() < Date.now() &&
+    !FINAL_STAGES.includes(lead.stage);
   return (
     <button
       type="button"
-      onClick={onOpen}
-      className="flex min-h-[56px] w-full items-center gap-3 rounded-xl border p-3 text-left transition-colors hover:bg-muted/50 active:bg-muted"
+      className="flex w-full items-center gap-2 px-3 py-2.5 text-left transition-colors hover:bg-muted/50 active:bg-muted"
+      onClick={onClick}
     >
-      <CalendarCheck className="h-5 w-5 shrink-0 text-emerald-700" aria-hidden />
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium">{lead.name}</p>
-        <p className="text-xs text-muted-foreground">
-          {prettyPhone(lead.phone)}
-          {lead.visitTime ? ` · ${lead.visitTime}` : ""}
-          {host ? ` · ${host}` : ""}
-        </p>
+        <p className="text-xs text-muted-foreground">{prettyPhone(lead.phone)}</p>
+        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+          <StageBadge stage={lead.stage} />
+          {lead.interest ? <InterestBadge interest={lead.interest} /> : null}
+          {lead.wasted ? <span className="text-[11px] font-medium text-amber-700">{t("l.wasted")}</span> : null}
+          {overdue && lead.nextFollowUpAt ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-xs text-rose-700">
+              <CalendarClock className="h-3 w-3" aria-hidden />
+              {fmtDate(lead.nextFollowUpAt)}
+            </span>
+          ) : null}
+        </div>
       </div>
-      <StageBadge stage={lead.stage} />
-      <span className="sr-only">{t("c.open")}</span>
+      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
     </button>
   );
 }
 
-export function SalesHomeScreen({ user }: ScreenProps) {
-  const { t } = useI18n();
+export function SalesHomeScreen() {
+  const { t, fmtDate, fmtDateTime } = useI18n();
   const nav = useOpchaNav();
-  const [data, setData] = useState<FollowupsBundle | null>(null);
+  const [fu, setFu] = useState<FollowupsBundle | null>(null);
+  const [recent, setRecent] = useState<Paged<LeadDetail> | null>(null);
   const [loading, setLoading] = useState(true);
-  const [sheetLead, setSheetLead] = useState<LeadDetail | null>(null);
-  const [logOpen, setLogOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setData(await api<FollowupsBundle>("/followups"));
+      const [f, r] = await Promise.all([
+        api<FollowupsBundle>("/followups"),
+        api<Paged<LeadDetail>>("/leads?page=1"),
+      ]);
+      setFu(f);
+      setRecent(r);
     } catch {
-      toast.error(t("c.error"));
+      /* handled by empty states */
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  function openLog(lead: LeadDetail) {
-    setSheetLead(lead);
-    setLogOpen(true);
-  }
-
-  if (loading || !data) {
-    return (
-      <div className="space-y-4">
-        <SkeletonRows rows={3} />
-        <SkeletonRows rows={2} />
-      </div>
-    );
-  }
+  if (loading && !fu) return <SkeletonRows rows={5} />;
+  if (!fu) return <EmptyState title={t("c.error")} />;
 
   return (
     <div className="space-y-4">
-      {/* overdue follow-ups — red at top (spec §5) */}
-      <Section
-        title={t("sh.overdue")}
-        right={
-          data.overdue.length > 0 ? (
-            <Badge tone="rose">{t("l.daysOverdue", { n: data.overdue.length })}</Badge>
-          ) : null
-        }
-      >
-        {data.overdue.length === 0 ? (
-          <EmptyState title={t("sh.noOverdue")} icon={Clock} />
-        ) : (
-          <div className="max-h-96 space-y-2 overflow-y-auto">
-            {data.overdue.map((o) => (
-              <div
-                key={o.lead.id}
-                className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/5 p-3"
-              >
-                <button
-                  type="button"
-                  className="min-h-[44px] flex-1 text-left"
-                  onClick={() => openLog(o.lead)}
-                >
-                  <p className="truncate text-sm font-medium">{o.lead.name}</p>
-                  <p className="text-xs text-muted-foreground">{prettyPhone(o.lead.phone)}</p>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                    <Badge tone="rose">{t("l.daysOverdue", { n: o.daysOverdue })}</Badge>
-                    <StageBadge stage={o.lead.stage} />
-                  </div>
-                </button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-11 w-11 shrink-0"
-                  aria-label={t("c.open")}
-                  onClick={() => nav.go("leads", { leadId: o.lead.id })}
-                >
-                  <ChevronRight className="h-5 w-5" aria-hidden />
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-      </Section>
-
-      {/* quick stats */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <StatCard value={data.stats.myLeads} label={t("sh.myLeads")} />
-        <StatCard value={data.stats.callsToday} label={t("sh.callsToday")} />
-        <StatCard value={data.stats.answeredToday} label={t("sh.answered")} />
-        <StatCard value={data.stats.overdueCount} label={t("sh.overdueCount")} />
+      {/* my day stats */}
+      <div className="grid grid-cols-4 gap-2">
+        <StatTile label={t("sh.myLeads")} value={fu.stats.myLeads} />
+        <StatTile label={t("sh.callsToday")} value={fu.stats.callsToday} />
+        <StatTile label={t("sh.answered")} value={fu.stats.answeredToday} tone="text-emerald-700" />
+        <StatTile
+          label={t("sh.overdue")}
+          value={fu.stats.overdueCount}
+          tone={fu.stats.overdueCount > 0 ? "text-rose-600" : ""}
+        />
       </div>
 
-      {/* today's visits */}
+      {/* overdue follow-ups — the red list at the top */}
+      <Section title={`${t("sh.overdue")}${fu.overdue.length ? ` (${fu.overdue.length})` : ""}`}>
+        {fu.overdue.length === 0 ? (
+          <EmptyState title={t("c.empty")} icon={CalendarClock} />
+        ) : (
+          <Card className="border-rose-500/30">
+            <CardContent className="divide-y p-0">
+              {fu.overdue.map(({ lead, daysOverdue }) => (
+                <div key={lead.id}>
+                  <LeadRow lead={lead} onClick={() => nav.go("leads", { leadId: lead.id })} />
+                  <div className="flex items-center justify-between px-3 pb-2 text-[11px] text-rose-700">
+                    <span>
+                      {t("l.daysOverdue", { n: daysOverdue })} · {t("l.attemptsN", { n: lead.attempts })}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Phone className="h-3 w-3" aria-hidden />
+                      {fmtDateTime(lead.nextFollowUpAt ?? "")}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        )}
+      </Section>
+
+      {/* visits */}
       <Section title={t("sh.todayVisits")}>
-        {data.todayVisits.length === 0 ? (
-          <EmptyState title={t("sh.noVisits")} icon={CalendarCheck} />
+        {fu.todayVisits.length === 0 ? (
+          <p className="py-1 text-xs text-muted-foreground">{t("c.empty")}</p>
         ) : (
-          <div className="space-y-2">
-            {data.todayVisits.map((v) => (
-              <VisitCard key={v.id} lead={v} onOpen={() => nav.go("leads", { leadId: v.id })} />
-            ))}
-          </div>
+          <Card>
+            <CardContent className="divide-y p-0">
+              {fu.todayVisits.map((lead) => (
+                <LeadRow key={lead.id} lead={lead} onClick={() => nav.go("leads", { leadId: lead.id })} />
+              ))}
+            </CardContent>
+          </Card>
         )}
       </Section>
-
-      {/* tomorrow's visits */}
       <Section title={t("sh.tomorrowVisits")}>
-        {data.tomorrowVisits.length === 0 ? (
-          <EmptyState title={t("sh.noVisits")} icon={CalendarCheck} />
+        {fu.tomorrowVisits.length === 0 ? (
+          <p className="py-1 text-xs text-muted-foreground">{t("c.empty")}</p>
         ) : (
-          <div className="space-y-2">
-            {data.tomorrowVisits.map((v) => (
-              <VisitCard key={v.id} lead={v} onOpen={() => nav.go("leads", { leadId: v.id })} />
-            ))}
-          </div>
+          <Card>
+            <CardContent className="divide-y p-0">
+              {fu.tomorrowVisits.map((lead) => (
+                <LeadRow key={lead.id} lead={lead} onClick={() => nav.go("leads", { leadId: lead.id })} />
+              ))}
+            </CardContent>
+          </Card>
         )}
       </Section>
 
-      {sheetLead ? (
-        <LogCallSheet
-          lead={sheetLead}
-          open={logOpen}
-          onOpenChange={setLogOpen}
-          onLogged={() => void load()}
-        />
-      ) : null}
+      {/* my recent leads */}
+      <Section title={t("sh.myRecent")}>
+        {!recent || recent.items.length === 0 ? (
+          <EmptyState title={t("l.empty")} hint={t("l.emptyHint")} />
+        ) : (
+          <Card>
+            <CardContent className="divide-y p-0">
+              {recent.items.slice(0, 6).map((lead) => (
+                <LeadRow key={lead.id} lead={lead} onClick={() => nav.go("leads", { leadId: lead.id })} />
+              ))}
+            </CardContent>
+          </Card>
+        )}
+      </Section>
     </div>
   );
 }

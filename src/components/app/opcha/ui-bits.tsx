@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useI18n } from "@/lib/opcha/i18n";
-import type { CallOutcome, Interest, LeadStage, TaskStatus, VisitStatus } from "@/lib/opcha/types";
+import type { CallOutcome, Interest, LeadStage, VisitStatus } from "@/lib/opcha/types";
 
 type Tone = "slate" | "teal" | "amber" | "emerald" | "orange" | "rose" | "cyan" | "green";
 
@@ -75,31 +75,30 @@ export function InterestBadge({ interest }: { interest: Interest }) {
   return <Badge tone={INTEREST_TONE[interest]}>{t(`lead.interest_${interest}`)}</Badge>;
 }
 
-const TASK_TONE: Record<TaskStatus, Tone> = {
-  planned: "slate",
-  done: "emerald",
-  partial: "amber",
-  not_done: "rose",
-};
-
-export function TaskStatusBadge({ status }: { status: TaskStatus }) {
-  const { t } = useI18n();
-  return <Badge tone={TASK_TONE[status]}>{t(`task.status_${status}`)}</Badge>;
-}
-
-export const PRIORITY_TONE: Record<number, Tone> = { 1: "rose", 2: "amber", 3: "teal", 4: "slate" };
-
-export function PriorityBadge({ priority }: { priority: number }) {
-  const { t } = useI18n();
-  return <Badge tone={PRIORITY_TONE[priority] ?? "slate"}>{t(`task.p${priority}`)}</Badge>;
-}
-
 const VISIT_TONE: Record<VisitStatus, Tone> = {
   planned: "teal",
   done: "emerald",
   rescheduled: "amber",
   no_show: "rose",
 };
+
+const WASTED_REVIEW_TONE: Record<string, Tone> = {
+  pending: "amber",
+  confirmed: "rose",
+  restored: "teal",
+};
+
+export function WastedBadge({ review }: { review: string | null }) {
+  const { t } = useI18n();
+  const tone = WASTED_REVIEW_TONE[review ?? "pending"] ?? "amber";
+  const label =
+    review === "confirmed"
+      ? t("l.wastedConfirmed")
+      : review === "restored"
+        ? t("l.wastedRestored")
+        : t("l.wastedPending");
+  return <Badge tone={tone}>{label}</Badge>;
+}
 
 export function VisitBadge({ status }: { status: VisitStatus }) {
   const { t } = useI18n();

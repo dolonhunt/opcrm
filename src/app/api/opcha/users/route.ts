@@ -39,7 +39,7 @@ const CreateBody = z.object({
   name: z.string().trim().min(2).max(80),
   email: z.string().trim().toLowerCase().email(),
   password: z.string().min(8).max(72),
-  role: z.enum(["admin", "member", "ops", "sales", "viewer"]),
+  role: z.enum(["admin", "sales"]),
   lang: z.enum(["en", "bn", "zh"]).default("en"),
   team: optStr(40),
   phone: optStr(30),

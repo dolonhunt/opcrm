@@ -29,7 +29,7 @@ interface InvalidRow {
 
 export async function POST(req: Request) {
   try {
-    const me = await requireUser(["ops", "admin"]);
+    const me = await requireUser(["admin"]);
     const body = Body.parse(await readJson(req));
 
     const invalidRows: InvalidRow[] = [];

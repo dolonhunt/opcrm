@@ -6,7 +6,7 @@ export const LANGS: Lang[] = ["en", "bn", "zh"];
 
 const en = {
   "app.name": "OP CHA",
-  "app.tagline": "Franchise Operations",
+  "app.tagline": "Lead CRM",
   /* nav */
   "nav.today": "Today",
   "nav.myTasks": "My Tasks",
@@ -25,7 +25,7 @@ const en = {
   "nav.pipeline": "Pipeline",
   "nav.assignTask": "Assign Task",
   /* roles */
-  "role.admin": "Manager",
+  "role.admin": "Ops Lead",
   "role.member": "Member",
   "role.ops": "Ops",
   "role.sales": "Sales",
@@ -85,7 +85,7 @@ const en = {
   "c.planned": "Planned",
   /* login */
   "login.title": "Sign in to OP CHA",
-  "login.subtitle": "Daily task & franchise lead operations",
+  "login.subtitle": "Lead operations — first contact to close",
   "login.email": "Email",
   "login.password": "Password",
   "login.btn": "Sign in",
@@ -154,11 +154,13 @@ const en = {
   "lead.visit_done": "Visited",
   "lead.visit_rescheduled": "Rescheduled",
   "lead.visit_no_show": "No-show",
+  "c.wasted": "Wasted",
+  "c.owner": "Salesperson",
 };
 
 const bn: Record<string, string> = {
   "app.name": "ওপি সিএইচএ",
-  "app.tagline": "ফ্র্যাঞ্চাইজি অপারেশন",
+  "app.tagline": "লিড সিআরএম",
   "nav.today": "আজকের কাজ",
   "nav.myTasks": "আমার টাস্ক",
   "nav.home": "হোম",
@@ -175,7 +177,7 @@ const bn: Record<string, string> = {
   "nav.leadDash": "লিড বোর্ড",
   "nav.pipeline": "পাইপলাইন",
   "nav.assignTask": "টাস্ক দিন",
-  "role.admin": "ম্যানেজার",
+  "role.admin": "অপারেশন লিড",
   "role.member": "মেম্বার",
   "role.ops": "অপস",
   "role.sales": "সেলস",
@@ -233,7 +235,7 @@ const bn: Record<string, string> = {
   "c.done": "সম্পন্ন",
   "c.planned": "পরিকল্পিত",
   "login.title": "ওপি সিএইচএ-তে সাইন ইন",
-  "login.subtitle": "দৈনিক টাস্ক ও ফ্র্যাঞ্চাইজি লিড অপারেশন",
+  "login.subtitle": "লিড অপারেশন — প্রথম যোগাযোগ থেকে শেষ পর্যন্ত",
   "login.email": "ইমেইল",
   "login.password": "পাসওয়ার্ড",
   "login.btn": "সাইন ইন",
@@ -298,11 +300,13 @@ const bn: Record<string, string> = {
   "lead.visit_done": "ভিজিট হয়েছে",
   "lead.visit_rescheduled": "পুনঃনির্ধারিত",
   "lead.visit_no_show": "আসেননি",
+  "c.wasted": "বর্জিত",
+  "c.owner": "সেলস পার্সন",
 };
 
 const zh: Record<string, string> = {
   "app.name": "OP CHA",
-  "app.tagline": "加盟运营管理",
+  "app.tagline": "线索管理",
   "nav.today": "今日任务",
   "nav.myTasks": "我的任务",
   "nav.home": "首页",
@@ -319,7 +323,7 @@ const zh: Record<string, string> = {
   "nav.leadDash": "线索看板",
   "nav.pipeline": "销售管道",
   "nav.assignTask": "分配任务",
-  "role.admin": "经理",
+  "role.admin": "运营主管",
   "role.member": "成员",
   "role.ops": "运营",
   "role.sales": "销售",
@@ -377,7 +381,7 @@ const zh: Record<string, string> = {
   "c.done": "完成",
   "c.planned": "计划中",
   "login.title": "登录 OP CHA",
-  "login.subtitle": "每日任务与加盟线索运营",
+  "login.subtitle": "线索运营 — 从首次联系到成交",
   "login.email": "邮箱",
   "login.password": "密码",
   "login.btn": "登录",
@@ -442,6 +446,8 @@ const zh: Record<string, string> = {
   "lead.visit_done": "已到访",
   "lead.visit_rescheduled": "已改期",
   "lead.visit_no_show": "未到访",
+  "c.wasted": "已废弃",
+  "c.owner": "销售人员",
 };
 
 export const coreI18n: Record<Lang, Record<string, string>> = { en, bn, zh };

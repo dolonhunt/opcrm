@@ -27,3 +27,6 @@ next-env.d.ts
 # local scratch databases
 *.db
 *.db-journal
+
+# tracker PII: sheet extractions stay local, never committed
+scripts/tracker-data/

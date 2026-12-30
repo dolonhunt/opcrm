@@ -1,20 +1,16 @@
 "use client";
-// OP CHA — app shell: role-aware navigation, mobile bottom tabs + desktop
-// sidebar, header with language switcher and account entry.
+// OP CHA — app shell: role-aware navigation for the two teams. The
+// operation lead (admin) gets the full-book dashboard, leads, pipeline,
+// upload and users; sales get their own home and their assigned leads.
+// Mobile bottom tabs + desktop sidebar, header with language switcher.
 import { useState } from "react";
 import {
   BarChart3,
-  CalendarCheck,
-  ClipboardList,
-  ClipboardPlus,
   Ellipsis,
-  FileText,
   Globe,
   LayoutDashboard,
   ListChecks,
   LogOut,
-  Megaphone,
-  Presentation,
   Upload,
   User,
   Users,
@@ -31,23 +27,15 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { api } from "@/lib/opcha/client";
 import { useI18n } from "@/lib/opcha/i18n";
-import type { PublicUser, Role } from "@/lib/opcha/types";
+import type { PublicUser } from "@/lib/opcha/types";
 
-import { OpchaNavCtx, type ViewKey } from "./nav";
+import { OpchaNavCtx, type LeadFilter, type ViewKey } from "./nav";
 
-import { TodayScreen } from "./today";
-import { MyTasksScreen } from "./my-tasks";
-import { AssignTaskScreen } from "./assign-task";
-import { TeamProgressScreen } from "./team-progress";
 import { LeadsScreen } from "./leads";
 import { PipelineScreen } from "./pipeline";
 import { SalesHomeScreen } from "./sales-home";
 import { UploadScreen } from "./upload-leads";
-import { LeadDashScreen } from "./lead-dashboard";
 import { AdminDashScreen } from "./admin-dashboard";
-import { ReportsScreen } from "./reports";
-import { MeetingsScreen } from "./meetings";
-import { NoticesScreen } from "./notices";
 import { UsersScreen } from "./users";
 import { ProfileScreen } from "./profile";
 
@@ -57,98 +45,52 @@ interface NavItem {
   icon: typeof LayoutDashboard;
 }
 
-const SCREENS: Partial<Record<ViewKey, (p: { user: PublicUser }) => React.ReactElement>> = {
-  today: TodayScreen,
-  "my-tasks": MyTasksScreen,
+const SCREENS: Record<ViewKey, (p: { user: PublicUser }) => React.ReactElement> = {
+  "admin-dash": AdminDashScreen,
   "sales-home": SalesHomeScreen,
   leads: LeadsScreen,
   pipeline: PipelineScreen,
   upload: UploadScreen,
-  "lead-dash": LeadDashScreen,
-  "admin-dash": AdminDashScreen,
-  team: TeamProgressScreen,
-  "assign-task": AssignTaskScreen,
-  reports: ReportsScreen,
-  meetings: MeetingsScreen,
-  notices: NoticesScreen,
   users: UsersScreen,
   profile: ProfileScreen,
 };
 
 const I: Record<string, typeof LayoutDashboard> = {
-  today: CalendarCheck,
-  "my-tasks": ListChecks,
-  "sales-home": LayoutDashboard,
+  "admin-dash": LayoutDashboard,
+  "sales-home": ListChecks,
   leads: Users,
   pipeline: Workflow,
   upload: Upload,
-  "lead-dash": BarChart3,
-  "admin-dash": LayoutDashboard,
-  team: Users,
-  "assign-task": ClipboardPlus,
-  reports: FileText,
-  meetings: Presentation,
-  notices: Megaphone,
-  users: ClipboardList,
+  users: BarChart3,
   profile: User,
 };
 
 const L: Record<ViewKey, string> = {
-  today: "nav.today",
-  "my-tasks": "nav.myTasks",
+  "admin-dash": "nav.dashboard",
   "sales-home": "nav.home",
   leads: "nav.leads",
   pipeline: "nav.pipeline",
   upload: "nav.upload",
-  "lead-dash": "nav.leadDash",
-  "admin-dash": "nav.dashboard",
-  team: "nav.team",
-  "assign-task": "nav.assignTask",
-  reports: "nav.reports",
-  meetings: "nav.meetings",
-  notices: "nav.notices",
   users: "nav.users",
   profile: "nav.profile",
 };
 
-const NAV: Record<Role, { tabs: ViewKey[]; more: ViewKey[] }> = {
-  member: {
-    tabs: ["today", "my-tasks", "notices", "meetings", "profile"],
-    more: [],
+const NAV: Record<"admin" | "sales", { tabs: ViewKey[]; more: ViewKey[] }> = {
+  admin: {
+    // Operation lead: dashboard with every lead + sales performance,
+    // the leads board, import and the pipeline flow.
+    tabs: ["admin-dash", "leads", "upload", "profile"],
+    more: ["pipeline", "users"],
   },
   sales: {
-    // Sales reps live on their own book: home, their ASSIGNED leads, notices.
-    tabs: ["sales-home", "leads", "notices", "profile"],
-    more: ["pipeline", "meetings"],
-  },
-  ops: {
-    tabs: ["pipeline", "leads", "upload", "notices"],
-    more: ["lead-dash", "meetings", "profile"],
-  },
-  admin: {
-    // Operation lead: the pipeline board IS the dashboard — every lead,
-    // every stage, every rep, first contact to close.
-    tabs: ["pipeline", "leads", "team", "profile"],
-    more: ["admin-dash", "lead-dash", "upload", "assign-task", "reports", "meetings", "notices", "users"],
-  },
-  viewer: {
-    tabs: ["pipeline", "lead-dash", "reports", "notices", "profile"],
+    // Sales reps live on their own book: home + their ASSIGNED leads.
+    tabs: ["sales-home", "leads", "profile"],
     more: [],
   },
 };
 
-function defaultView(role: Role): ViewKey {
-  switch (role) {
-    case "member":
-      return "today";
-    case "sales":
-      return "sales-home";
-    case "ops":
-      return "pipeline";
-    default:
-      // admin/viewer land on the pipeline board
-      return "pipeline";
-  }
+function defaultView(role: "admin" | "sales"): ViewKey {
+  return role === "admin" ? "admin-dash" : "sales-home";
 }
 
 const LANG_LABEL: Record<string, string> = { en: "English", bn: "বাংলা", zh: "中文" };
@@ -188,17 +130,21 @@ export function OpchaShell({
 }) {
   const { t, lang, setLang } = useI18n();
   const isMobile = useIsMobile();
-  const [view, setView] = useState<ViewKey>(defaultView(user.role));
+  const [view, setView] = useState<ViewKey>(defaultView(user.role as "admin" | "sales"));
   const [moreOpen, setMoreOpen] = useState(false);
   const [leadId, setLeadId] = useState<string | null>(null);
-  const nav = NAV[user.role];
+  const [filter, setFilter] = useState<LeadFilter | null>(null);
+  const nav = NAV[user.role as "admin" | "sales"];
   const navValue = {
-    go: (v: ViewKey, params?: { leadId?: string }) => {
+    go: (v: ViewKey, params?: { leadId?: string; filter?: LeadFilter }) => {
       setView(v);
       if (params?.leadId) setLeadId(params.leadId);
+      setFilter(params?.filter ?? null);
     },
     leadId,
+    filter,
     clearLeadId: () => setLeadId(null),
+    clearFilter: () => setFilter(null),
   };
   const allItems: NavItem[] = [...nav.tabs, ...nav.more].map((k) => ({
     key: k,

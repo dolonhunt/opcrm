@@ -5,57 +5,14 @@
 import { db } from "@/lib/db";
 import { requireUser, usersLite } from "@/lib/opcha/auth";
 import { fail, ok } from "@/lib/opcha/http";
+import { serializeLead } from "@/lib/opcha/serialize";
 import { FINAL_STAGES } from "@/lib/opcha/types";
 import type { Lead } from "@/lib/opcha/types";
 import { addDays, dhakaDateTime, dhakaToday } from "@/lib/opcha/time";
 
-type LeadRecord = NonNullable<Awaited<ReturnType<typeof db.opLead.findFirst>>>;
-type Names = Map<string, { name: string; role: string }>;
-
-function serializeLead(l: LeadRecord, names: Names): Lead & {
-  ownerName: string | null;
-  hostName: string | null;
-  uploadedByName: string | null;
-} {
-  return {
-    id: l.id,
-    name: l.name,
-    phone: l.phone,
-    source: l.source,
-    note: l.note,
-    uploadBatchId: l.uploadBatchId,
-    uploadedById: l.uploadedById,
-    stage: l.stage as Lead["stage"],
-    contacted: l.contacted,
-    firstContactById: l.firstContactById,
-    ownerId: l.ownerId,
-    collaborators: JSON.parse(l.collaborators) as string[],
-    lastCallOutcome: l.lastCallOutcome as Lead["lastCallOutcome"],
-    attempts: l.attempts,
-    priority: l.priority,
-    lastContactAt: l.lastContactAt?.toISOString() ?? null,
-    nextFollowUpAt: l.nextFollowUpAt?.toISOString() ?? null,
-    interest: l.interest as Lead["interest"],
-    budget: l.budget,
-    preferredArea: l.preferredArea,
-    visitDate: l.visitDate,
-    visitTime: l.visitTime,
-    visitStatus: l.visitStatus as Lead["visitStatus"],
-    visitHostId: l.visitHostId,
-    converted: l.converted as Lead["converted"],
-    convertedAt: l.convertedAt?.toISOString() ?? null,
-    lostReason: l.lostReason,
-    createdAt: l.createdAt.toISOString(),
-    updatedAt: l.updatedAt.toISOString(),
-    ownerName: l.ownerId ? names.get(l.ownerId)?.name ?? null : null,
-    hostName: l.visitHostId ? names.get(l.visitHostId)?.name ?? null : null,
-    uploadedByName: l.uploadedById ? names.get(l.uploadedById)?.name ?? null : null,
-  };
-}
-
 export async function GET() {
   try {
-    const me = await requireUser(["sales", "admin", "ops"]);
+    const me = await requireUser(["sales", "admin"]);
     const today = dhakaToday();
     const tomorrow = addDays(today, 1);
     const dayStart = dhakaDateTime(today);

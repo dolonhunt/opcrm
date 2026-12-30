@@ -89,7 +89,7 @@ const STAGE_TOP: Record<LeadStage, string> = {
   lost: "border-t-rose-400",
 };
 
-const isAdmin = (role: string) => role === "admin" || role === "ops";
+const isAdmin = (role: string) => role === "admin";
 
 /* ---------------- stage rail: the 1st-to-end flow ---------------- */
 

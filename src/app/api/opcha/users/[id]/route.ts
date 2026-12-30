@@ -25,7 +25,7 @@ const optStr = (max: number) =>
 
 const PatchBody = z.object({
   name: z.string().trim().min(2).max(80).optional(),
-  role: z.enum(["admin", "member", "ops", "sales", "viewer"]).optional(),
+  role: z.enum(["admin", "sales"]).optional(),
   active: z.boolean().optional(),
   team: optStr(40).optional(),
   phone: optStr(30).optional(),

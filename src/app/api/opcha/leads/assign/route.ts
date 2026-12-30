@@ -21,7 +21,7 @@ const Body = z
 
 export async function POST(req: Request) {
   try {
-    const me = await requireUser(["ops", "admin"]);
+    const me = await requireUser(["admin"]);
     const body = Body.parse(await readJson(req));
 
     const targets = body.roundRobin?.length ? body.roundRobin : body.ownerId ? [body.ownerId] : [];
@@ -61,7 +61,7 @@ export async function POST(req: Request) {
 
 export async function GET() {
   try {
-    await requireUser(["admin", "ops", "sales"]);
+    await requireUser(["admin", "sales"]);
     const users = await db.opUser.findMany({
       where: { active: true },
       select: { id: true, name: true, role: true },

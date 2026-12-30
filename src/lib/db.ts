@@ -40,3 +40,39 @@ export const db =
   })
 
 if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = db
+
+/* ---------- runtime schema guard (additive, idempotent) ----------
+ * The deployed Neon database was created by an earlier build. The
+ * leads-only build adds OpLead wasted-* columns; ALTER TABLE ... ADD
+ * COLUMN IF NOT EXISTS makes every cold start converge the schema without
+ * a migration step. Guarded by a per-instance promise so each serverless
+ * instance runs it at most once. */
+const schemaGlobal = globalThis as unknown as {
+  __opchaSchemaReady?: Promise<void>
+}
+
+async function runEnsureSchema(): Promise<void> {
+  const DDL = [
+    `ALTER TABLE "OpLead" ADD COLUMN IF NOT EXISTS "wasted" BOOLEAN NOT NULL DEFAULT false`,
+    `ALTER TABLE "OpLead" ADD COLUMN IF NOT EXISTS "wastedReason" TEXT`,
+    `ALTER TABLE "OpLead" ADD COLUMN IF NOT EXISTS "wastedById" TEXT`,
+    `ALTER TABLE "OpLead" ADD COLUMN IF NOT EXISTS "wastedAt" TIMESTAMP(3)`,
+    `ALTER TABLE "OpLead" ADD COLUMN IF NOT EXISTS "wastedReview" TEXT`,
+    `CREATE INDEX IF NOT EXISTS "OpLead_wasted_wastedReview_idx" ON "OpLead" ("wasted", "wastedReview")`,
+  ]
+  for (const sql of DDL) {
+    try {
+      await db.$executeRawUnsafe(sql)
+    } catch (e) {
+      console.error("[opcha] ensureSchema:", e)
+    }
+  }
+}
+
+/** Awaits the additive schema guard (no-op after the first call). */
+export function ensureSchema(): Promise<void> {
+  if (!schemaGlobal.__opchaSchemaReady) {
+    schemaGlobal.__opchaSchemaReady = runEnsureSchema()
+  }
+  return schemaGlobal.__opchaSchemaReady
+}

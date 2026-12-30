@@ -30,12 +30,9 @@ import { ROLES, type PublicUser, type Role } from "@/lib/opcha/types";
 import { Badge, EmptyState, SkeletonRows } from "./ui-bits";
 import type { ScreenProps } from "./shared";
 
-const ROLE_TONE: Record<Role, "emerald" | "slate" | "teal" | "amber" | "cyan"> = {
+const ROLE_TONE: Record<Role, "emerald" | "amber"> = {
   admin: "emerald",
-  member: "slate",
-  ops: "teal",
   sales: "amber",
-  viewer: "cyan",
 };
 
 const LANG_LABEL: Record<Lang, string> = { en: "English", bn: "বাংলা", zh: "中文" };
@@ -215,7 +212,7 @@ function CreateUserDialog({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState<Role>("member");
+  const [role, setRole] = useState<Role>("sales");
   const [lang, setLang] = useState<Lang>("en");
   const [team, setTeam] = useState("");
   const [phone, setPhone] = useState("");

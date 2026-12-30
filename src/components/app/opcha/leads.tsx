@@ -1,9 +1,10 @@
 "use client";
-// OP CHA module 2-b — the Leads workhorse screen (spec §6) for sales/ops/admin:
-// searchable, filterable, paginated lead list (with ops/admin multi-select +
-// bulk/round-robin assignment) and an internal detail view with the 7-point
-// card, call timeline, guarded stage/visit/conversion updates and owner
-// reassignment. Deep-links from other screens via useOpchaNav().leadId.
+// OP CHA — the Leads workhorse screen. Pill-style filters (stage /
+// temperature / call outcome, like the team's tracker) plus search; admins
+// can multi-select + bulk-assign and drill into one salesperson's book. The
+// detail view carries the stage stepper, the 7-point card, call timeline,
+// guarded updates, the wasted-lead mark/review card and owner reassignment.
+// Deep-links from other screens via useOpchaNav().leadId / .filter.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import {
@@ -45,8 +46,9 @@ import {
   INTERESTS,
   LEAD_STAGES,
   VISIT_STATUSES,
+  WASTED_REASONS,
 } from "@/lib/opcha/types";
-import type { Call, LeadStage, Paged, VisitStatus } from "@/lib/opcha/types";
+import type { Call, LeadStage, Paged, PublicUser, VisitStatus, WastedReason } from "@/lib/opcha/types";
 import {
   EmptyState,
   InterestBadge,
@@ -54,6 +56,7 @@ import {
   PageBar,
   Section,
   SkeletonRows,
+  WastedBadge,
   StageBadge,
 } from "./ui-bits";
 import type { ScreenProps } from "./shared";
@@ -83,22 +86,72 @@ interface DetailBundle {
   names: Record<string, { name: string; role: string }>;
 }
 
-/* ---------------- small hoisted pieces ---------------- */
+/** List response = paged leads + whole-book stage counts + wasted pending. */
+type ListResponse = Paged<LeadDetail> & {
+  stageCounts: Record<string, number>;
+  wastedPending: number;
+};
 
-function Chip({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) {
+/* ---------------- pill filter row (image-style) ---------------- */
+
+/** Capsule filter pill; selected = filled teal, unselected = outline. */
+function FilterPill({
+  active,
+  label,
+  count,
+  onClick,
+}: {
+  active: boolean;
+  label: string;
+  count?: number;
+  onClick: () => void;
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-full border px-3.5 text-sm font-medium transition-colors ${
+      className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-[13px] font-medium transition-all active:scale-95 ${
         active
-          ? "border-emerald-600 bg-emerald-600/10 text-emerald-700"
-          : "border-border bg-muted/40 text-muted-foreground hover:bg-muted"
+          ? "bg-emerald-600 text-white shadow-sm shadow-emerald-600/30"
+          : "border bg-background text-muted-foreground hover:border-emerald-600/40 hover:text-foreground"
       }`}
     >
       {label}
+      {count !== undefined && count > 0 ? (
+        <span className={`text-[11px] font-semibold tabular-nums ${active ? "text-emerald-100" : "text-muted-foreground/80"}`}>
+          {count}
+        </span>
+      ) : null}
     </button>
+  );
+}
+
+/** Round teal "All" button that starts each filter row. */
+function AllPill({ active, onClick }: { active: boolean; onClick: () => void }) {
+  const { t } = useI18n();
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      title={t("c.all")}
+      className={`flex h-9 w-9 shrink-0 items-center justify-center self-start rounded-full text-[11px] font-bold transition-all active:scale-95 ${
+        active
+          ? "bg-emerald-600 text-white shadow-sm shadow-emerald-600/30"
+          : "border bg-background text-muted-foreground hover:border-emerald-600/40 hover:text-emerald-700"
+      }`}
+    >
+      {t("c.all")}
+    </button>
+  );
+}
+
+function FilterRow({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex items-start gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      {children}
+    </div>
   );
 }
 
@@ -135,6 +188,7 @@ function LeadListItem({
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
         <StageBadge stage={lead.stage} />
         {lead.interest ? <InterestBadge interest={lead.interest} /> : null}
+        {lead.wasted ? <WastedBadge review={lead.wastedReview} /> : null}
         <span
           className="inline-flex items-center gap-1 rounded-full border bg-muted px-2 py-0.5 text-xs text-muted-foreground"
           title={t("l.attemptsN", { n: lead.attempts })}
@@ -466,7 +520,7 @@ function JourneyTimeline({
 
 function VisitForm({ lead, users, onSaved }: { lead: LeadDetail; users: UserLite[]; onSaved: () => void }) {
   const { t } = useI18n();
-  const hostUsers = users.filter((u) => u.role === "sales" || u.role === "admin" || u.role === "ops");
+  const hostUsers = users.filter((u) => u.role === "sales" || u.role === "admin");
   const [date, setDate] = useState(lead.visitDate ?? "");
   const [time, setTime] = useState(lead.visitTime ?? "");
   const [host, setHost] = useState(lead.visitHostId ?? "");
@@ -697,6 +751,137 @@ function LeadEditForm({
   );
 }
 
+/* ---------------- wasted-lead card: mark (sales) + review (admin) ---------------- */
+
+function WastedCard({
+  lead,
+  user,
+  onSaved,
+}: {
+  lead: LeadDetail;
+  user: PublicUser;
+  onSaved: () => void;
+}) {
+  const { t, fmtDate } = useI18n();
+  const isAdmin = user.role === "admin";
+  const canMark = !lead.wasted && !FINAL_STAGES.includes(lead.stage);
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState<WastedReason>("no_pickup");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function mark() {
+    setBusy(true);
+    try {
+      await api(`/leads/${lead.id}`, {
+        method: "PATCH",
+        json: { wasted: true, wastedReason: reason, wastedNote: note.trim() || undefined },
+      });
+      toast.success(t("l.wastedSet"));
+      setOpen(false);
+      onSaved();
+    } catch (e) {
+      toastApiError(e, t);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function review(decision: "confirmed" | "restored") {
+    setBusy(true);
+    try {
+      await api(`/leads/${lead.id}`, { method: "PATCH", json: { wastedReview: decision } });
+      toast.success(decision === "confirmed" ? t("l.wastedConfirmed") : t("l.wastedRestored"));
+      onSaved();
+    } catch (e) {
+      toastApiError(e, t);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /* already wasted — banner with reason + review actions */
+  if (lead.wasted) {
+    return (
+      <Card className={lead.wastedReview === "pending" ? "border-amber-500/40 bg-amber-500/5" : "border-rose-500/30 bg-rose-500/5"}>
+        <CardContent className="space-y-2 py-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <WastedBadge review={lead.wastedReview} />
+            <span className="text-xs text-muted-foreground">
+              {t("l.wastedBy")}: {lead.wastedByName ?? "—"}
+              {lead.wastedAt ? ` · ${fmtDate(lead.wastedAt)}` : ""}
+            </span>
+          </div>
+          <p className="text-sm">{lead.wastedReason ?? "—"}</p>
+          {lead.wastedReview === "pending" && isAdmin ? (
+            <div className="flex gap-2 pt-1">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-9 flex-1 text-xs text-rose-700"
+                disabled={busy}
+                onClick={() => void review("confirmed")}
+              >
+                {t("l.confirmWasted")}
+              </Button>
+              <Button
+                size="sm"
+                className="h-9 flex-1 text-xs"
+                disabled={busy}
+                onClick={() => void review("restored")}
+              >
+                {t("l.restoreLead")}
+              </Button>
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
+    );
+  }
+
+  /* not wasted — offer the mark action */
+  if (!canMark) return null;
+  return (
+    <Card>
+      <CardContent className="space-y-2 py-3">
+        <button
+          type="button"
+          className="flex w-full items-center justify-between text-left"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+        >
+          <span className="text-sm font-medium text-muted-foreground">{t("l.markWasted")}</span>
+          <ChevronRight className={`h-4 w-4 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
+        </button>
+        {open ? (
+          <div className="space-y-2 pt-1">
+            <div className="flex flex-wrap gap-1.5">
+              {WASTED_REASONS.map((r) => (
+                <FilterPill
+                  key={r}
+                  active={reason === r}
+                  label={t(`l.wreason_${r}`)}
+                  onClick={() => setReason(r)}
+                />
+              ))}
+            </div>
+            <Input
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder={t("l.wastedReasonNote")}
+              className="h-10"
+              aria-label={t("l.wastedReasonNote")}
+            />
+            <Button size="sm" className="h-10 w-full text-sm" disabled={busy} onClick={() => void mark()}>
+              {busy ? t("c.loading") : t("l.markWasted")}
+            </Button>
+          </div>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
 /* ---------------- owner reassignment (admin/ops) ---------------- */
 
 function OwnerReassign({
@@ -860,8 +1045,8 @@ function AssignSheet({
 export function LeadsScreen({ user }: ScreenProps) {
   const { t, fmtDate } = useI18n();
   const nav = useOpchaNav();
-  const isMgr = user.role === "admin" || user.role === "ops";
-  const canLog = user.role === "sales" || user.role === "admin" || user.role === "ops";
+  const isMgr = user.role === "admin";
+  const canLog = user.role === "sales" || user.role === "admin";
 
   const [q, setQ] = useState("");
   const [qDeb, setQDeb] = useState("");
@@ -870,8 +1055,10 @@ export function LeadsScreen({ user }: ScreenProps) {
   const [outcomeF, setOutcomeF] = useState("");
   const [overdueF, setOverdueF] = useState(false);
   const [priorityF, setPriorityF] = useState(false);
+  const [wastedF, setWastedF] = useState(false);
+  const [ownerF, setOwnerF] = useState("");
   const [page, setPage] = useState(1);
-  const [data, setData] = useState<Paged<LeadDetail> | null>(null);
+  const [data, setData] = useState<ListResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -892,6 +1079,26 @@ export function LeadsScreen({ user }: ScreenProps) {
     nav.clearLeadId();
   }, [navLeadId, nav.clearLeadId]);
 
+  /* pre-applied filters from the admin dashboard (drill into one
+   * salesperson's book, the wasted queue, overdue list or a stage) */
+  const navFilter = nav.filter;
+  useEffect(() => {
+    if (!navFilter) return;
+    if (navFilter.stage !== undefined) setStageF(navFilter.stage);
+    if (navFilter.interest !== undefined) setInterestF(navFilter.interest);
+    if (navFilter.outcome !== undefined) setOutcomeF(navFilter.outcome);
+    setOverdueF(Boolean(navFilter.overdue));
+    setPriorityF(Boolean(navFilter.priority));
+    setWastedF(Boolean(navFilter.wasted));
+    if (navFilter.owner !== undefined) setOwnerF(navFilter.owner);
+    if (navFilter.q !== undefined) {
+      setQ(navFilter.q);
+      setQDeb(navFilter.q);
+    }
+    setPage(1);
+    nav.clearFilter();
+  }, [navFilter, nav.clearFilter]);
+
   const loadList = useCallback(async () => {
     setLoading(true);
     try {
@@ -902,14 +1109,16 @@ export function LeadsScreen({ user }: ScreenProps) {
       if (outcomeF) params.set("outcome", outcomeF);
       if (overdueF) params.set("overdue", "1");
       if (priorityF) params.set("priority", "1");
+      if (wastedF) params.set("wasted", "1");
+      if (ownerF && isMgr) params.set("owner", ownerF);
       params.set("page", String(page));
-      setData(await api<Paged<LeadDetail>>(`/leads?${params.toString()}`));
+      setData(await api<ListResponse>(`/leads?${params.toString()}`));
     } catch {
       toast.error(t("c.error"));
     } finally {
       setLoading(false);
     }
-  }, [qDeb, stageF, interestF, outcomeF, overdueF, priorityF, page, t]);
+  }, [qDeb, stageF, interestF, outcomeF, overdueF, priorityF, wastedF, ownerF, isMgr, page, t]);
 
   useEffect(() => {
     void loadList();
@@ -1051,6 +1260,13 @@ export function LeadsScreen({ user }: ScreenProps) {
 
             <StageStepper stage={detail.lead.stage} />
 
+            <WastedCard
+              key={`wasted|${detail.lead.id}|${detail.lead.updatedAt}`}
+              lead={detail.lead}
+              user={user}
+              onSaved={() => void loadDetail(detail.lead.id)}
+            />
+
             <SevenPointCard lead={detail.lead} names={new Map(Object.entries(detail.names))} />
 
             <p className="text-xs text-muted-foreground">
@@ -1140,84 +1356,127 @@ export function LeadsScreen({ user }: ScreenProps) {
         ) : null}
       </div>
 
-      <div className="flex gap-1.5 overflow-x-auto pb-1">
-        <Chip
-          active={stageF === ""}
-          label={t("c.all")}
-          onClick={() => {
-            setStageF("");
-            setPage(1);
-          }}
-        />
-        {LEAD_STAGES.map((s) => (
-          <Chip
-            key={s}
-            active={stageF === s}
-            label={t(`lead.stage_${s}`)}
+      {/* filter panel — stage / temperature / call-outcome pill rows */}
+      <div className="space-y-2 rounded-2xl border bg-muted/50 p-3">
+        {isMgr ? (
+          <Select
+            value={ownerF || undefined}
+            onValueChange={(v) => {
+              setOwnerF(v === "__all" ? "" : v);
+              setPage(1);
+            }}
+          >
+            <SelectTrigger className="h-9 w-full max-w-[240px] text-[13px]">
+              <SelectValue placeholder={t("c.owner")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__all">{t("c.all")}</SelectItem>
+              {users
+                .filter((u) => u.role === "sales")
+                .map((u) => (
+                  <SelectItem key={u.id} value={u.id}>
+                    {u.name}
+                  </SelectItem>
+                ))}
+              <SelectItem value="none">{t("l.unassigned")}</SelectItem>
+            </SelectContent>
+          </Select>
+        ) : null}
+
+        {/* row 1 — pipeline stages */}
+        <FilterRow>
+          <AllPill
+            active={stageF === ""}
             onClick={() => {
-              setStageF(stageF === s ? "" : s);
+              setStageF("");
               setPage(1);
             }}
           />
-        ))}
-      </div>
-      <div className="flex gap-1.5 overflow-x-auto pb-1">
-        <Chip
-          active={interestF === ""}
-          label={t("c.all")}
-          onClick={() => {
-            setInterestF("");
-            setPage(1);
-          }}
-        />
-        {INTERESTS.map((i) => (
-          <Chip
-            key={i}
-            active={interestF === i}
-            label={t(`lead.interest_${i}`)}
+          {LEAD_STAGES.map((st) => (
+            <FilterPill
+              key={st}
+              active={stageF === st}
+              label={t(`lead.stage_${st}`)}
+              count={data?.stageCounts?.[st] ?? 0}
+              onClick={() => {
+                setStageF(stageF === st ? "" : st);
+                setPage(1);
+              }}
+            />
+          ))}
+        </FilterRow>
+
+        {/* row 2 — temperature + attention flags */}
+        <FilterRow>
+          <AllPill
+            active={interestF === "" && !overdueF && !priorityF && !wastedF}
             onClick={() => {
-              setInterestF(interestF === i ? "" : i);
+              setInterestF("");
+              setOverdueF(false);
+              setPriorityF(false);
+              setWastedF(false);
               setPage(1);
             }}
           />
-        ))}
-        <Chip
-          active={overdueF}
-          label={t("c.overdue")}
-          onClick={() => {
-            setOverdueF(!overdueF);
-            setPage(1);
-          }}
-        />
-        <Chip
-          active={priorityF}
-          label={t("l.priority")}
-          onClick={() => {
-            setPriorityF(!priorityF);
-            setPage(1);
-          }}
-        />
-      </div>
-      <div className="flex gap-1.5 overflow-x-auto pb-1">
-        <Chip
-          active={outcomeF === ""}
-          label={t("c.all")}
-          onClick={() => {
-            setOutcomeF("");
-            setPage(1);
-          }}
-        />
-        {CALL_OUTCOMES.map((o) => (
-          <Chip
-            key={o}
-            active={outcomeF === o}
-            label={t(`lead.outcome_${o}`)}
+          {INTERESTS.map((i) => (
+            <FilterPill
+              key={i}
+              active={interestF === i}
+              label={t(`lead.interest_${i}`)}
+              onClick={() => {
+                setInterestF(interestF === i ? "" : i);
+                setPage(1);
+              }}
+            />
+          ))}
+          <FilterPill
+            active={overdueF}
+            label={t("c.overdue")}
             onClick={() => {
-              setOutcomeF(outcomeF === o ? "" : o);
+              setOverdueF(!overdueF);
               setPage(1);
             }}
           />
-        ))}
+          <FilterPill
+            active={priorityF}
+            label={t("l.priority")}
+            onClick={() => {
+              setPriorityF(!priorityF);
+              setPage(1);
+            }}
+          />
+          <FilterPill
+            active={wastedF}
+            label={t("l.wasted")}
+            count={data?.wastedPending ?? 0}
+            onClick={() => {
+              setWastedF(!wastedF);
+              setPage(1);
+            }}
+          />
+        </FilterRow>
+
+        {/* row 3 — last call outcome */}
+        <FilterRow>
+          <AllPill
+            active={outcomeF === ""}
+            onClick={() => {
+              setOutcomeF("");
+              setPage(1);
+            }}
+          />
+          {CALL_OUTCOMES.map((o) => (
+            <FilterPill
+              key={o}
+              active={outcomeF === o}
+              label={t(`lead.outcome_${o}`)}
+              onClick={() => {
+                setOutcomeF(outcomeF === o ? "" : o);
+                setPage(1);
+              }}
+            />
+          ))}
+        </FilterRow>
       </div>
 
       {selectMode && selected.length > 0 ? (

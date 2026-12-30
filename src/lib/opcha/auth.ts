@@ -3,7 +3,7 @@
 // enforced here as role checks inside every API route.
 import { cookies } from "next/headers";
 import { randomBytes } from "crypto";
-import { db } from "@/lib/db";
+import { db, ensureSchema } from "@/lib/db";
 import { ApiError } from "./http";
 import type { PublicUser, Role } from "./types";
 
@@ -44,6 +44,7 @@ export async function getSessionUser(): Promise<PublicUser | null> {
 
 /** Require a signed-in user, optionally with one of the given roles. */
 export async function requireUser(roles?: Role[]): Promise<PublicUser> {
+  await ensureSchema(); // additive OpLead columns guard (no-op after first run)
   const user = await getSessionUser();
   if (!user) throw new ApiError(401, "auth");
   if (roles && roles.length > 0 && !roles.includes(user.role)) {
