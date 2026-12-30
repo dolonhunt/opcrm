@@ -71,6 +71,14 @@ export async function POST(req: Request) {
     const body = Body.parse(await readJson(req));
     const lead = await db.opLead.findUnique({ where: { id: body.leadId } });
     if (!lead) throw new ApiError(404, "not_found");
+    // Sales may only work leads assigned to them (owner or collaborator);
+    // unassigned leads stay with the operation team until handed out.
+    if (me.role === "sales") {
+      const collaborators = JSON.parse(lead.collaborators) as string[];
+      if (lead.ownerId !== me.id && !collaborators.includes(me.id)) {
+        throw new ApiError(403, "forbidden");
+      }
+    }
 
     const isFinal = (FINAL_STAGES as readonly string[]).includes(lead.stage);
     if (!isFinal && body.outcome !== "wrong" && !body.nextFollowUpAt) {

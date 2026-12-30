@@ -18,6 +18,7 @@ import {
   Upload,
   User,
   Users,
+  Workflow,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -39,6 +40,7 @@ import { MyTasksScreen } from "./my-tasks";
 import { AssignTaskScreen } from "./assign-task";
 import { TeamProgressScreen } from "./team-progress";
 import { LeadsScreen } from "./leads";
+import { PipelineScreen } from "./pipeline";
 import { SalesHomeScreen } from "./sales-home";
 import { UploadScreen } from "./upload-leads";
 import { LeadDashScreen } from "./lead-dashboard";
@@ -60,6 +62,7 @@ const SCREENS: Partial<Record<ViewKey, (p: { user: PublicUser }) => React.ReactE
   "my-tasks": MyTasksScreen,
   "sales-home": SalesHomeScreen,
   leads: LeadsScreen,
+  pipeline: PipelineScreen,
   upload: UploadScreen,
   "lead-dash": LeadDashScreen,
   "admin-dash": AdminDashScreen,
@@ -77,6 +80,7 @@ const I: Record<string, typeof LayoutDashboard> = {
   "my-tasks": ListChecks,
   "sales-home": LayoutDashboard,
   leads: Users,
+  pipeline: Workflow,
   upload: Upload,
   "lead-dash": BarChart3,
   "admin-dash": LayoutDashboard,
@@ -94,6 +98,7 @@ const L: Record<ViewKey, string> = {
   "my-tasks": "nav.myTasks",
   "sales-home": "nav.home",
   leads: "nav.leads",
+  pipeline: "nav.pipeline",
   upload: "nav.upload",
   "lead-dash": "nav.leadDash",
   "admin-dash": "nav.dashboard",
@@ -112,19 +117,22 @@ const NAV: Record<Role, { tabs: ViewKey[]; more: ViewKey[] }> = {
     more: [],
   },
   sales: {
+    // Sales reps live on their own book: home, their ASSIGNED leads, notices.
     tabs: ["sales-home", "leads", "notices", "profile"],
-    more: ["meetings"],
+    more: ["pipeline", "meetings"],
   },
   ops: {
-    tabs: ["leads", "upload", "lead-dash", "notices", "profile"],
-    more: ["meetings"],
+    tabs: ["pipeline", "leads", "upload", "notices"],
+    more: ["lead-dash", "meetings", "profile"],
   },
   admin: {
-    tabs: ["admin-dash", "team", "leads", "reports"],
-    more: ["lead-dash", "upload", "assign-task", "meetings", "notices", "users", "profile"],
+    // Operation lead: the pipeline board IS the dashboard — every lead,
+    // every stage, every rep, first contact to close.
+    tabs: ["pipeline", "leads", "team", "profile"],
+    more: ["admin-dash", "lead-dash", "upload", "assign-task", "reports", "meetings", "notices", "users"],
   },
   viewer: {
-    tabs: ["admin-dash", "lead-dash", "reports", "notices", "profile"],
+    tabs: ["pipeline", "lead-dash", "reports", "notices", "profile"],
     more: [],
   },
 };
@@ -136,9 +144,10 @@ function defaultView(role: Role): ViewKey {
     case "sales":
       return "sales-home";
     case "ops":
-      return "leads";
+      return "pipeline";
     default:
-      return "admin-dash";
+      // admin/viewer land on the pipeline board
+      return "pipeline";
   }
 }
 

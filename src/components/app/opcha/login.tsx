@@ -13,12 +13,11 @@ import type { PublicUser } from "@/lib/opcha/types";
 
 export const DEMO_PASSWORD = "opcha2026";
 
+// Demo quick-logins cover the two teams that use the CRM: operation lead
+// (admin) and sales. In production these buttons stay hidden.
 const DEMO_ACCOUNTS: { email: string; name: string; role: string }[] = [
-  { email: "hasnain@opcha.com", name: "Hasnain", role: "admin" },
-  { email: "ruhul@opcha.com", name: "Ruhul", role: "ops" },
-  { email: "rahim@opcha.com", name: "Rahim", role: "sales" },
-  { email: "jahanara@opcha.com", name: "Jahanara", role: "member" },
-  { email: "mahmud@opcha.com", name: "Mahmud", role: "viewer" },
+  { email: "hasnain@opcha.com", name: "Hasnain (Ops Lead)", role: "admin" },
+  { email: "jahid@opcha.com", name: "Jahid (Sales)", role: "sales" },
 ];
 
 const ROLE_TONE: Record<string, string> = {

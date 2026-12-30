@@ -8,6 +8,7 @@ export type ViewKey =
   | "my-tasks"
   | "sales-home"
   | "leads"
+  | "pipeline"
   | "upload"
   | "lead-dash"
   | "admin-dash"

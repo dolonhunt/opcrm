@@ -54,10 +54,10 @@ function serializeLead(l: LeadRecord, names: Names): Lead & {
   };
 }
 
-/** Sales may only see leads they own, collaborate on, or unclaimed ones. */
+/** Sales may only see leads assigned to them (owner or collaborator).
+ * Unassigned leads are visible to the operation team only. */
 function canSeeLead(lead: LeadRecord, me: { id: string }): boolean {
   if (lead.ownerId === me.id) return true;
-  if (lead.ownerId === null) return true;
   return (JSON.parse(lead.collaborators) as string[]).includes(me.id);
 }
 
@@ -102,9 +102,32 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       durationSec: c.durationSec,
       byName: names.get(c.byId)?.name ?? "—",
     }));
+    // Journey history (stage flow 1st → end): audit-log entries for this lead,
+    // newest first. Each entry carries the field diff [{field, from, to}].
+    const auditRows = await db.opAuditLog.findMany({
+      where: { entity: "lead", entityId: id },
+      orderBy: { at: "desc" },
+      take: 100,
+    });
+    const history: {
+      id: string;
+      at: string;
+      byId: string | null;
+      byName: string;
+      action: string;
+      diff: { field: string; from: string | null; to: string | null }[];
+    }[] = auditRows.map((a) => ({
+      id: a.id,
+      at: a.at.toISOString(),
+      byId: a.byId,
+      byName: a.byId ? names.get(a.byId)?.name ?? "—" : "—",
+      action: a.action,
+      diff: JSON.parse(a.diff) as { field: string; from: string | null; to: string | null }[],
+    }));
     return ok({
       lead: serializeLead(lead, names),
       calls: callDtos,
+      history,
       names: Object.fromEntries(names),
     });
   } catch (e) {

@@ -4,19 +4,24 @@
 // bulk/round-robin assignment) and an internal detail view with the 7-point
 // card, call timeline, guarded stage/visit/conversion updates and owner
 // reassignment. Deep-links from other screens via useOpchaNav().leadId.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import {
   ArrowLeft,
+  ArrowRight,
   CalendarClock,
+  Check,
   ChevronRight,
+  Inbox,
   MessageCircle,
   Phone,
   PhoneCall,
+  PlusCircle,
   Search,
   Square,
   SquareCheckBig,
   Star,
+  UserRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -62,9 +67,19 @@ interface UserLite {
   role: string;
 }
 
+interface HistoryEntry {
+  id: string;
+  at: string;
+  byId: string | null;
+  byName: string;
+  action: string;
+  diff: { field: string; from: string | null; to: string | null }[];
+}
+
 interface DetailBundle {
   lead: LeadDetail;
   calls: (Call & { byName: string })[];
+  history?: HistoryEntry[];
   names: Record<string, { name: string; role: string }>;
 }
 
@@ -171,31 +186,278 @@ function LeadListItem({
   );
 }
 
-function CallTimeline({ calls }: { calls: (Call & { byName: string })[] }) {
-  const { t, fmtDateTime } = useI18n();
+/* ---------------- stage stepper: the 1st-to-end flow ---------------- */
+
+const STEPPER_DOT: Record<LeadStage, string> = {
+  new: "border-slate-400 text-slate-500",
+  contacted: "border-teal-500 text-teal-600",
+  interested: "border-amber-500 text-amber-600",
+  visit_scheduled: "border-cyan-500 text-cyan-600",
+  visited: "border-green-600 text-green-700",
+  negotiation: "border-orange-500 text-orange-600",
+  converted: "border-emerald-600 text-emerald-700",
+  lost: "border-rose-500 text-rose-600",
+};
+
+function StageStepper({ stage }: { stage: LeadStage }) {
+  const { t } = useI18n();
+  const stages = LEAD_STAGES as readonly LeadStage[];
+  const currentIdx = stages.indexOf(stage);
   return (
-    <ol className="space-y-3">
-      {calls.map((c) => (
-        <li key={c.id} className="rounded-xl border p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-sm font-medium">{c.byName}</span>
+    <Card>
+      <CardContent className="py-3">
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+          {t("j.flow")}
+        </p>
+        <div className="mt-2 overflow-x-auto [scrollbar-width:none]">
+          <ol className="flex min-w-max items-center">
+            {stages.map((s, i) => {
+              const done = i < currentIdx;
+              const active = i === currentIdx;
+              return (
+                <li key={s} className="flex items-center">
+                  <div className="flex w-[74px] flex-col items-center gap-1 text-center">
+                    <span
+                      className={`flex h-6 w-6 items-center justify-center rounded-full border-2 bg-background text-[10px] font-bold transition-colors ${
+                        active ? STEPPER_DOT[s] : done ? "border-emerald-600 bg-emerald-600 text-white" : "border-border text-muted-foreground/60"
+                      }`}
+                    >
+                      {done ? <Check className="h-3.5 w-3.5" aria-hidden /> : i + 1}
+                    </span>
+                    <span
+                      className={`max-w-full truncate text-[10px] leading-4 ${
+                        active ? "font-bold text-foreground" : done ? "text-muted-foreground" : "text-muted-foreground/60"
+                      }`}
+                    >
+                      {t(`lead.stage_${s}`)}
+                    </span>
+                  </div>
+                  {i < stages.length - 1 ? (
+                    <span
+                      className={`h-0.5 w-4 rounded ${i < currentIdx ? "bg-emerald-500" : "bg-border"}`}
+                      aria-hidden
+                    />
+                  ) : null}
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+/* ---------------- journey timeline: calls + every recorded change ---------------- */
+
+const DIFF_LABEL: Record<string, string> = {
+  stage: "l.stage",
+  interest: "l.interest",
+  budget: "l.budget",
+  preferredArea: "l.area",
+  visitDate: "l.visitDate",
+  visitTime: "l.visitTime",
+  visitStatus: "l.visitStatus",
+  visitHostId: "l.host",
+  ownerId: "l.owner",
+  converted: "l.converted",
+  lostReason: "l.lostReason",
+  nextFollowUpAt: "l.followUp",
+  note: "l.note",
+};
+
+function fmtDiffValue(
+  field: string,
+  v: string | null,
+  names: Record<string, { name: string; role: string }>
+): string {
+  if (v === null || v === "") return "—";
+  switch (field) {
+    case "stage":
+      return t0(`lead.stage_${v}`);
+    case "interest":
+      return t0(`lead.interest_${v}`);
+    case "visitStatus":
+      return t0(`lead.visit_${v}`);
+    case "converted":
+      return v === "yes" ? t0("c.yes") : v === "no" ? t0("c.no") : v;
+    case "ownerId":
+    case "visitHostId":
+      return names[v]?.name ?? "—";
+    case "nextFollowUpAt":
+      return v.slice(0, 16).replace("T", " ");
+    default:
+      return v;
+  }
+}
+
+// placeholder-free t() for fmtDiffValue — assigned at render time (see useI18n note below)
+let t0: (k: string) => string = (k) => k;
+
+function JourneyTimeline({
+  calls,
+  history,
+  names,
+  createdAt,
+  createdByName,
+}: {
+  calls: (Call & { byName: string })[];
+  history?: HistoryEntry[];
+  names: Record<string, { name: string; role: string }>;
+  createdAt: string;
+  createdByName: string | null;
+}) {
+  const { t, fmtDateTime } = useI18n();
+  t0 = t; // share the active translator with fmtDiffValue
+
+  type Ev = {
+    key: string;
+    at: number;
+    icon: typeof Phone;
+    iconCls: string;
+    title: string;
+    byName: string | null;
+    body: ReactNode;
+  };
+
+  const events: Ev[] = [];
+
+  // lead created — always the first chapter of the journey
+  events.push({
+    key: "created",
+    at: new Date(createdAt).getTime(),
+    icon: PlusCircle,
+    iconCls: "bg-teal-500/15 text-teal-600",
+    title: t("j.leadCreated"),
+    byName: createdByName,
+    body: null,
+  });
+
+  for (const c of calls) {
+    events.push({
+      key: `call-${c.id}`,
+      at: new Date(c.at).getTime(),
+      icon: Phone,
+      iconCls:
+        c.outcome === "answered"
+          ? "bg-emerald-500/15 text-emerald-600"
+          : c.outcome === "wrong"
+            ? "bg-rose-500/15 text-rose-600"
+            : "bg-slate-500/10 text-slate-600",
+      title: `${t("l.call")} · ${c.byName}`,
+      byName: null,
+      body: (
+        <>
+          <div className="flex flex-wrap items-center gap-1.5">
             <OutcomeBadge outcome={c.outcome} />
+            {c.interest ? <InterestBadge interest={c.interest} /> : null}
           </div>
-          <p className="mt-0.5 text-xs text-muted-foreground">{fmtDateTime(c.at)}</p>
-          {c.interest ? (
-            <div className="mt-1">
-              <InterestBadge interest={c.interest} />
-            </div>
-          ) : null}
-          {c.note ? <p className="mt-1.5 text-sm">{c.note}</p> : null}
+          {c.note ? <p className="mt-1 text-sm">{c.note}</p> : null}
           {c.nextFollowUpAt ? (
-            <p className="mt-1.5 flex items-center gap-1 text-xs text-muted-foreground">
+            <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
               <CalendarClock className="h-3.5 w-3.5" aria-hidden />
               {t("l.followUp")}: {fmtDateTime(c.nextFollowUpAt)}
             </p>
           ) : null}
-        </li>
-      ))}
+        </>
+      ),
+    });
+  }
+
+  for (const h of history ?? []) {
+    const stageDiff = h.diff.find((d) => d.field === "stage");
+    const ownerDiff = h.diff.find((d) => d.field === "ownerId");
+    let title = t("j.updated");
+    let icon = Inbox;
+    let iconCls = "bg-muted text-muted-foreground";
+    let body: ReactNode = null;
+
+    if (h.action === "reassign_owner" && ownerDiff) {
+      title = t("j.assigned");
+      icon = UserRound;
+      iconCls = "bg-cyan-500/15 text-cyan-600";
+      body = (
+        <p className="text-sm">
+          {fmtDiffValue("ownerId", ownerDiff.from, names)}
+          <ArrowRight className="mx-1 inline h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+          <b>{fmtDiffValue("ownerId", ownerDiff.to, names)}</b>
+          <span className="ml-1 text-xs text-muted-foreground">· {h.byName}</span>
+        </p>
+      );
+    } else if (stageDiff) {
+      title = t("j.stageChanged");
+      icon = ArrowRight;
+      iconCls = "bg-emerald-500/15 text-emerald-700";
+      const rest = h.diff.filter((d) => d.field !== "stage" && d.field !== "convertedAt");
+      body = (
+        <div className="space-y-0.5">
+          <p className="text-sm">
+            {fmtDiffValue("stage", stageDiff.from, names)}
+            <ArrowRight className="mx-1 inline h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+            <b>{fmtDiffValue("stage", stageDiff.to, names)}</b>
+            <span className="ml-1 text-xs text-muted-foreground">· {h.byName}</span>
+          </p>
+          {rest.map((d) => (
+            <p key={d.field} className="text-xs text-muted-foreground">
+              {t(DIFF_LABEL[d.field] ?? "c.edit")}: {fmtDiffValue(d.field, d.from, names)} →{" "}
+              {fmtDiffValue(d.field, d.to, names)}
+            </p>
+          ))}
+        </div>
+      );
+    } else {
+      const rows = h.diff.filter((d) => d.field !== "convertedAt");
+      body = (
+        <div className="space-y-0.5">
+          <p className="text-xs text-muted-foreground">{h.byName}</p>
+          {rows.map((d) => (
+            <p key={d.field} className="text-sm">
+              <span className="text-muted-foreground">{t(DIFF_LABEL[d.field] ?? "c.edit")}: </span>
+              {fmtDiffValue(d.field, d.from, names)}
+              <ArrowRight className="mx-1 inline h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+              {fmtDiffValue(d.field, d.to, names)}
+            </p>
+          ))}
+        </div>
+      );
+    }
+
+    events.push({
+      key: `h-${h.id}`,
+      at: new Date(h.at).getTime(),
+      icon,
+      iconCls,
+      title,
+      byName: null,
+      body,
+    });
+  }
+
+  events.sort((a, b) => b.at - a.at);
+
+  if (events.length === 0) return <EmptyState title={t("j.noEvents")} />;
+
+  return (
+    <ol className="space-y-2">
+      {events.map((ev) => {
+        const Icon = ev.icon;
+        return (
+          <li key={ev.key} className="rounded-xl border p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-2">
+                <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${ev.iconCls}`} aria-hidden>
+                  <Icon className="h-3.5 w-3.5" />
+                </span>
+                <span className="truncate text-sm font-medium">{ev.title}</span>
+              </span>
+              <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                {fmtDateTime(new Date(ev.at).toISOString())}
+              </span>
+            </div>
+            {ev.body ? <div className="mt-1.5 pl-8">{ev.body}</div> : null}
+          </li>
+        );
+      })}
     </ol>
   );
 }
@@ -787,6 +1049,8 @@ export function LeadsScreen({ user }: ScreenProps) {
               </Button>
             </div>
 
+            <StageStepper stage={detail.lead.stage} />
+
             <SevenPointCard lead={detail.lead} names={new Map(Object.entries(detail.names))} />
 
             <p className="text-xs text-muted-foreground">
@@ -801,12 +1065,15 @@ export function LeadsScreen({ user }: ScreenProps) {
               onSaved={() => void loadDetail(detail.lead.id)}
             />
 
-            <Section title={t("l.history")}>
-              {detail.calls.length === 0 ? (
-                <EmptyState title={t("l.noCalls")} />
-              ) : (
-                <CallTimeline calls={detail.calls} />
-              )}
+            <Section title={t("j.journey")}>
+              <p className="pb-2 text-[11px] text-muted-foreground">{t("j.journeyHint")}</p>
+              <JourneyTimeline
+                calls={detail.calls}
+                history={detail.history}
+                names={detail.names}
+                createdAt={detail.lead.createdAt}
+                createdByName={detail.lead.uploadedByName ?? null}
+              />
             </Section>
 
             {isMgr ? (
