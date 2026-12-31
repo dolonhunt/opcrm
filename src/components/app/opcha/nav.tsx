@@ -9,7 +9,6 @@ export type ViewKey =
   | "admin-dash"
   | "sales-home"
   | "leads"
-  | "pipeline"
   | "upload"
   | "users"
   | "profile";

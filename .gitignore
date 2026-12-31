@@ -1,12 +1,21 @@
 # dependencies
-/node_modules
+node_modules
 
 # next.js
 /.next/
 /out/
+next-env.d.ts
 
 # production
 /build
+/db/
+*.db
+*.db-journal
+
+# env — never commit secrets
+.env
+.env.local
+.env*.local
 
 # misc
 .DS_Store
@@ -14,19 +23,6 @@
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-bun-debug.log*
-
-# env files
-.env
-.env*.local
 
 # typescript
 *.tsbuildinfo
-next-env.d.ts
-
-# local scratch databases
-*.db
-*.db-journal
-
-# tracker PII: sheet extractions stay local, never committed
-scripts/tracker-data/

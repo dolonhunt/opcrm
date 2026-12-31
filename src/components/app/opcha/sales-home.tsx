@@ -1,10 +1,13 @@
 "use client";
 // OP CHA — the salesperson's home screen: ONLY their assigned leads.
-// Overdue follow-ups at the top in red (tap to open the lead), today's and
-// tomorrow's Head-Office visits, quick day stats and recent leads.
+// The "Work next lead" card at the top picks the most urgent lead (overdue
+// first, then today's visit, then any active lead) so the rep can work the
+// book one lead at a time. Below: quick day stats, today/tomorrow visits,
+// overdue follow-ups and recent leads.
 import { useCallback, useEffect, useState } from "react";
-import { CalendarClock, ChevronRight, Phone } from "lucide-react";
+import { CalendarClock, ChevronRight, ListTodo, Phone, Play } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { api } from "@/lib/opcha/client";
 import { useI18n } from "@/lib/opcha/i18n";
 import { FINAL_STAGES } from "@/lib/opcha/types";
@@ -91,8 +94,43 @@ export function SalesHomeScreen() {
   if (loading && !fu) return <SkeletonRows rows={5} />;
   if (!fu) return <EmptyState title={t("c.error")} />;
 
+  /* the one-by-one queue: overdue first, then today's visit, then any
+   * still-active lead from the recent book */
+  const nextLead: LeadDetail | null =
+    fu.overdue[0]?.lead ??
+    fu.todayVisits[0] ??
+    recent?.items.find((l) => !FINAL_STAGES.includes(l.stage) && !l.wasted) ??
+    null;
+
   return (
     <div className="space-y-4">
+      {/* work next lead — one lead at a time */}
+      {nextLead ? (
+        <Card className="border-emerald-500/40 bg-emerald-500/5">
+          <CardContent className="flex items-center gap-3 py-4">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
+              <ListTodo className="h-5 w-5" aria-hidden />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">
+                {t("sh.workNext")}
+              </p>
+              <p className="truncate text-base font-semibold leading-tight">{nextLead.name}</p>
+              <p className="text-xs text-muted-foreground">{prettyPhone(nextLead.phone)}</p>
+            </div>
+            <Button
+              className="h-11 shrink-0 gap-1.5 pl-4 pr-3"
+              onClick={() => nav.go("leads", { leadId: nextLead.id })}
+            >
+              <Play className="h-4 w-4" aria-hidden />
+              {t("sh.start")}
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <EmptyState title={t("sh.queueEmpty")} hint={t("sh.allCaught")} icon={CalendarClock} />
+      )}
+
       {/* my day stats */}
       <div className="grid grid-cols-4 gap-2">
         <StatTile label={t("sh.myLeads")} value={fu.stats.myLeads} />

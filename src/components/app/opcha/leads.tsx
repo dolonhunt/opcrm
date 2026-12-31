@@ -11,7 +11,7 @@ import {
   ArrowLeft,
   ArrowRight,
   CalendarClock,
-  Check,
+  ChevronDown,
   ChevronRight,
   Inbox,
   MessageCircle,
@@ -62,6 +62,7 @@ import {
 import type { ScreenProps } from "./shared";
 import { useOpchaNav } from "./nav";
 import { LogCallSheet } from "./log-call-sheet";
+import { LeadSteps } from "./lead-steps";
 import { SevenPointCard, toastApiError, type LeadDetail } from "./seven-point";
 
 interface UserLite {
@@ -240,63 +241,26 @@ function LeadListItem({
   );
 }
 
-/* ---------------- stage stepper: the 1st-to-end flow ---------------- */
+/* ---------------- collapsible section for the folded details ---------------- */
 
-const STEPPER_DOT: Record<LeadStage, string> = {
-  new: "border-slate-400 text-slate-500",
-  contacted: "border-teal-500 text-teal-600",
-  interested: "border-amber-500 text-amber-600",
-  visit_scheduled: "border-cyan-500 text-cyan-600",
-  visited: "border-green-600 text-green-700",
-  negotiation: "border-orange-500 text-orange-600",
-  converted: "border-emerald-600 text-emerald-700",
-  lost: "border-rose-500 text-rose-600",
-};
-
-function StageStepper({ stage }: { stage: LeadStage }) {
-  const { t } = useI18n();
-  const stages = LEAD_STAGES as readonly LeadStage[];
-  const currentIdx = stages.indexOf(stage);
+function Fold({ title, children }: { title: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
   return (
     <Card>
       <CardContent className="py-3">
-        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-          {t("j.flow")}
-        </p>
-        <div className="mt-2 overflow-x-auto [scrollbar-width:none]">
-          <ol className="flex min-w-max items-center">
-            {stages.map((s, i) => {
-              const done = i < currentIdx;
-              const active = i === currentIdx;
-              return (
-                <li key={s} className="flex items-center">
-                  <div className="flex w-[74px] flex-col items-center gap-1 text-center">
-                    <span
-                      className={`flex h-6 w-6 items-center justify-center rounded-full border-2 bg-background text-[10px] font-bold transition-colors ${
-                        active ? STEPPER_DOT[s] : done ? "border-emerald-600 bg-emerald-600 text-white" : "border-border text-muted-foreground/60"
-                      }`}
-                    >
-                      {done ? <Check className="h-3.5 w-3.5" aria-hidden /> : i + 1}
-                    </span>
-                    <span
-                      className={`max-w-full truncate text-[10px] leading-4 ${
-                        active ? "font-bold text-foreground" : done ? "text-muted-foreground" : "text-muted-foreground/60"
-                      }`}
-                    >
-                      {t(`lead.stage_${s}`)}
-                    </span>
-                  </div>
-                  {i < stages.length - 1 ? (
-                    <span
-                      className={`h-0.5 w-4 rounded ${i < currentIdx ? "bg-emerald-500" : "bg-border"}`}
-                      aria-hidden
-                    />
-                  ) : null}
-                </li>
-              );
-            })}
-          </ol>
-        </div>
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          className="flex w-full items-center justify-between gap-2 text-sm font-semibold"
+        >
+          {title}
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
+            aria-hidden
+          />
+        </button>
+        {open ? <div className="pt-3">{children}</div> : null}
       </CardContent>
     </Card>
   );
@@ -1215,6 +1179,24 @@ export function LeadsScreen({ user }: ScreenProps) {
             </div>
           )}
           {lead ? (
+            <>
+              <Button asChild variant="ghost" size="icon" className="h-11 w-11 shrink-0" aria-label={t("l.call")}>
+                <a href={`tel:${lead.id}`}>
+                  <PhoneCall className="h-5 w-5 text-emerald-700" aria-hidden />
+                </a>
+              </Button>
+              <Button asChild variant="ghost" size="icon" className="h-11 w-11 shrink-0" aria-label={t("l.whatsapp")}>
+                <a
+                  href={`https://wa.me/${lead.id.replace("+", "")}?text=${encodeURIComponent(t("l.waText"))}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <MessageCircle className="h-5 w-5 text-emerald-700" aria-hidden />
+                </a>
+              </Button>
+            </>
+          ) : null}
+          {lead ? (
             <Button
               variant="ghost"
               size="icon"
@@ -1233,55 +1215,53 @@ export function LeadsScreen({ user }: ScreenProps) {
 
         {detail && lead ? (
           <>
-            <div className="flex gap-2">
-              {canLog ? (
-                <Button className="h-11 flex-1" onClick={() => setLogOpen(true)}>
-                  <Phone className="h-4 w-4" aria-hidden />
-                  {t("l.logCall")}
-                </Button>
-              ) : null}
-              <Button asChild variant="outline" className="h-11 flex-1">
-                <a href={`tel:${lead.id}`}>
-                  <PhoneCall className="h-4 w-4" aria-hidden />
-                  {t("l.call")}
-                </a>
-              </Button>
-              <Button asChild variant="outline" className="h-11 flex-1">
-                <a
-                  href={`https://wa.me/${lead.id.replace("+", "")}?text=${encodeURIComponent(t("l.waText"))}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <MessageCircle className="h-4 w-4" aria-hidden />
-                  {t("l.whatsapp")}
-                </a>
-              </Button>
-            </div>
-
-            <StageStepper stage={detail.lead.stage} />
-
-            <WastedCard
-              key={`wasted|${detail.lead.id}|${detail.lead.updatedAt}`}
-              lead={detail.lead}
-              user={user}
-              onSaved={() => void loadDetail(detail.lead.id)}
-            />
-
-            <SevenPointCard lead={detail.lead} names={new Map(Object.entries(detail.names))} />
-
-            <p className="text-xs text-muted-foreground">
-              {t("l.source")}: {detail.lead.source} · {t("l.uploadedBy")}:{" "}
-              {detail.lead.uploadedByName ?? "—"} · {t("l.created")}: {fmtDate(detail.lead.createdAt)}
-            </p>
-
-            <LeadEditForm
-              key={`${detail.lead.id}|${detail.lead.updatedAt}`}
+            {/* the guided one-by-one flow: contact → interest → visit → close */}
+            <LeadSteps
               lead={detail.lead}
               users={users}
-              onSaved={() => void loadDetail(detail.lead.id)}
+              meId={user.id}
+              onSaved={() => {
+                void loadDetail(detail.lead.id);
+                void loadList();
+              }}
+              onLogCall={() => setLogOpen(true)}
             />
 
-            <Section title={t("j.journey")}>
+            {/* everything else stays folded away to keep the flow simple */}
+            <Fold title={t("l.details")}>
+              <div className="space-y-4">
+                <WastedCard
+                  key={`wasted|${detail.lead.id}|${detail.lead.updatedAt}`}
+                  lead={detail.lead}
+                  user={user}
+                  onSaved={() => void loadDetail(detail.lead.id)}
+                />
+
+                <SevenPointCard lead={detail.lead} names={new Map(Object.entries(detail.names))} />
+
+                <p className="text-xs text-muted-foreground">
+                  {t("l.source")}: {detail.lead.source} · {t("l.uploadedBy")}:{" "}
+                  {detail.lead.uploadedByName ?? "—"} · {t("l.created")}: {fmtDate(detail.lead.createdAt)}
+                </p>
+
+                <LeadEditForm
+                  key={`${detail.lead.id}|${detail.lead.updatedAt}`}
+                  lead={detail.lead}
+                  users={users}
+                  onSaved={() => void loadDetail(detail.lead.id)}
+                />
+
+                {isMgr ? (
+                  <OwnerReassign
+                    lead={detail.lead}
+                    users={users}
+                    onDone={() => void loadDetail(detail.lead.id)}
+                  />
+                ) : null}
+              </div>
+            </Fold>
+
+            <Fold title={t("j.journey")}>
               <p className="pb-2 text-[11px] text-muted-foreground">{t("j.journeyHint")}</p>
               <JourneyTimeline
                 calls={detail.calls}
@@ -1290,15 +1270,7 @@ export function LeadsScreen({ user }: ScreenProps) {
                 createdAt={detail.lead.createdAt}
                 createdByName={detail.lead.uploadedByName ?? null}
               />
-            </Section>
-
-            {isMgr ? (
-              <OwnerReassign
-                lead={detail.lead}
-                users={users}
-                onDone={() => void loadDetail(detail.lead.id)}
-              />
-            ) : null}
+            </Fold>
 
             {canLog ? (
               <LogCallSheet

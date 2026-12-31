@@ -1,9 +1,10 @@
 "use client";
 // OP CHA — app shell: role-aware navigation for the two teams. The
-// operation lead (admin) gets the full-book dashboard, leads, pipeline,
-// upload and users; sales get their own home and their assigned leads.
+// operation lead (admin) gets the full-book dashboard, leads, upload and
+// users; sales get their own home and their assigned leads. Leads-only CRM.
 // Mobile bottom tabs + desktop sidebar, header with language switcher.
 import { useState } from "react";
+import { Toaster as SonnerToaster } from "sonner";
 import {
   BarChart3,
   Ellipsis,
@@ -14,7 +15,6 @@ import {
   Upload,
   User,
   Users,
-  Workflow,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,7 +32,6 @@ import type { PublicUser } from "@/lib/opcha/types";
 import { OpchaNavCtx, type LeadFilter, type ViewKey } from "./nav";
 
 import { LeadsScreen } from "./leads";
-import { PipelineScreen } from "./pipeline";
 import { SalesHomeScreen } from "./sales-home";
 import { UploadScreen } from "./upload-leads";
 import { AdminDashScreen } from "./admin-dashboard";
@@ -49,7 +48,6 @@ const SCREENS: Record<ViewKey, (p: { user: PublicUser }) => React.ReactElement> 
   "admin-dash": AdminDashScreen,
   "sales-home": SalesHomeScreen,
   leads: LeadsScreen,
-  pipeline: PipelineScreen,
   upload: UploadScreen,
   users: UsersScreen,
   profile: ProfileScreen,
@@ -59,7 +57,6 @@ const I: Record<string, typeof LayoutDashboard> = {
   "admin-dash": LayoutDashboard,
   "sales-home": ListChecks,
   leads: Users,
-  pipeline: Workflow,
   upload: Upload,
   users: BarChart3,
   profile: User,
@@ -69,7 +66,6 @@ const L: Record<ViewKey, string> = {
   "admin-dash": "nav.dashboard",
   "sales-home": "nav.home",
   leads: "nav.leads",
-  pipeline: "nav.pipeline",
   upload: "nav.upload",
   users: "nav.users",
   profile: "nav.profile",
@@ -77,10 +73,10 @@ const L: Record<ViewKey, string> = {
 
 const NAV: Record<"admin" | "sales", { tabs: ViewKey[]; more: ViewKey[] }> = {
   admin: {
-    // Operation lead: dashboard with every lead + sales performance,
-    // the leads board, import and the pipeline flow.
+    // Operation lead: dashboard (every lead + sales performance), the leads
+    // board, import and the team. Leads-only CRM — no extra modules.
     tabs: ["admin-dash", "leads", "upload", "profile"],
-    more: ["pipeline", "users"],
+    more: ["users"],
   },
   sales: {
     // Sales reps live on their own book: home + their ASSIGNED leads.
@@ -167,6 +163,8 @@ export function OpchaShell({
 
   return (
     <div className="flex min-h-screen flex-col bg-muted/40">
+      {/* sonner toasts (toast.* used across the CRM screens) */}
+      <SonnerToaster position="top-center" richColors closeButton duration={3500} />
       {/* header */}
       <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
         <div className="mx-auto flex h-14 max-w-5xl items-center gap-2 px-3 sm:px-5">

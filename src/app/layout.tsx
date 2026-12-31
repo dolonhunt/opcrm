@@ -1,15 +1,15 @@
 import type { Metadata, Viewport } from "next";
-import { Toaster } from "sonner";
 import "./globals.css";
 
+/**
+ * Root layout of the OP CHA franchise leads CRM. Every route belongs to the
+ * CRM: / (the app), /crm (alias) and /lead-form (public lead form).
+ */
 export const metadata: Metadata = {
-  title: "OP CHA — Franchise Operations CRM",
+  title: "OP CHA — Franchise Leads CRM",
   description:
-    "Daily task tracking, franchise lead pipeline, meetings, notices and management reports for OP CHA.",
+    "The OP CHA lead pipeline: step-by-step guided calls, visits and closing — with supervisor tracking and sales books.",
   applicationName: "OP CHA CRM",
-  icons: {
-    icon: [{ url: "/logo.svg", type: "image/svg+xml" }],
-  },
   formatDetection: {
     telephone: false,
   },
@@ -28,10 +28,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className="antialiased bg-background text-foreground">
-        {children}
-        <Toaster position="top-center" richColors closeButton />
-      </body>
+      <body className="antialiased bg-background text-foreground">{children}</body>
     </html>
   );
 }
