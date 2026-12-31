@@ -1,8 +1,9 @@
 "use client";
 // OP CHA — users admin screen (org module, task 2-c): user cards with inline
-// role Select + active Switch (PATCH), and a create-user dialog.
+// role Select + active Switch (PATCH), a password-reset dialog and a
+// create-user dialog.
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, Plus, UserPlus } from "lucide-react";
+import { KeyRound, Loader2, Plus, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -136,6 +137,9 @@ function UserRow({
 }) {
   const { t } = useI18n();
   const own = u.id === me.id;
+  const [pwOpen, setPwOpen] = useState(false);
+  const [pw, setPw] = useState("");
+  const [pwBusy, setPwBusy] = useState(false);
   return (
     <Card className="p-4">
       <div className="flex items-start justify-between gap-2">
@@ -196,7 +200,67 @@ function UserRow({
           </Label>
         </div>
         {busy ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" aria-hidden /> : null}
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-11 w-11 shrink-0"
+          aria-label={t("user.resetPw")}
+          title={t("user.resetPw")}
+          onClick={() => {
+            setPw("");
+            setPwOpen(true);
+          }}
+        >
+          <KeyRound className="h-4 w-4 text-muted-foreground" aria-hidden />
+        </Button>
       </div>
+
+      {/* reset password (operation lead hands out logins) */}
+      <Dialog open={pwOpen} onOpenChange={setPwOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>
+              {t("user.resetPw")} · {u.name}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <Label htmlFor={`pw-${u.id}`}>{t("user.newPw")}</Label>
+              <Input
+                id={`pw-${u.id}`}
+                type="text"
+                value={pw}
+                onChange={(e) => setPw(e.target.value)}
+                className="mt-1.5 h-11"
+                placeholder="••••••••"
+                autoComplete="off"
+              />
+              <p className="mt-1 text-[11px] text-muted-foreground">{t("user.pwRule")}</p>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              className="h-11"
+              onClick={() => setPwOpen(false)}
+            >
+              {t("c.cancel")}
+            </Button>
+            <Button
+              className="h-11"
+              disabled={pw.length < 8 || pwBusy}
+              onClick={() => {
+                setPwBusy(true);
+                onPatch({ password: pw });
+                setPwBusy(false);
+                setPwOpen(false);
+              }}
+            >
+              {pwBusy ? t("c.loading") : t("c.save")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }

@@ -4,6 +4,7 @@
 //   deactivate their own account (422 cannot_deactivate_self).
 import { db } from "@/lib/db";
 import { requireUser, toPublicUser } from "@/lib/opcha/auth";
+import { hashPassword } from "@/lib/opcha/hash";
 import { ApiError, fail, ok, readJson } from "@/lib/opcha/http";
 import { z } from "zod";
 
@@ -30,6 +31,8 @@ const PatchBody = z.object({
   team: optStr(40).optional(),
   phone: optStr(30).optional(),
   lang: z.enum(["en", "bn", "zh"]).optional(),
+  // operation lead can hand out a new password (e.g. a forgotten one)
+  password: z.string().min(8).max(72).optional(),
 });
 
 export async function PATCH(req: Request, ctx: Ctx) {
@@ -52,6 +55,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
       team?: string | null;
       phone?: string | null;
       lang?: string;
+      passwordHash?: string;
     } = {};
 
     if (body.name !== undefined && body.name !== target.name) {
@@ -77,6 +81,10 @@ export async function PATCH(req: Request, ctx: Ctx) {
     if (body.lang !== undefined && body.lang !== target.lang) {
       diff.push({ field: "lang", from: target.lang, to: body.lang });
       data.lang = body.lang;
+    }
+    if (body.password !== undefined) {
+      diff.push({ field: "password", from: "••••", to: "••••" });
+      data.passwordHash = hashPassword(body.password);
     }
 
     let user = target;
