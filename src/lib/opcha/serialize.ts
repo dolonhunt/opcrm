@@ -15,6 +15,7 @@ type LeadRecord = {
   contacted: boolean;
   firstContactById: string | null;
   ownerId: string | null;
+  assignedAt: Date | null;
   collaborators: string;
   lastCallOutcome: string | null;
   attempts: number;
@@ -55,6 +56,7 @@ export function serializeLead(l: LeadRecord, names: Names): LeadDetail {
     contacted: l.contacted,
     firstContactById: l.firstContactById,
     ownerId: l.ownerId,
+    assignedAt: l.assignedAt?.toISOString() ?? null,
     collaborators: JSON.parse(l.collaborators) as string[],
     lastCallOutcome: l.lastCallOutcome as Lead["lastCallOutcome"],
     attempts: l.attempts,

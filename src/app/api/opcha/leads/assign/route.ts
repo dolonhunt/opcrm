@@ -41,7 +41,10 @@ export async function POST(req: Request) {
         ? validTargets[i % validTargets.length]
         : validTargets[0];
       if (lead.ownerId === newOwnerId) continue;
-      await db.opLead.update({ where: { id: lead.id }, data: { ownerId: newOwnerId } });
+      await db.opLead.update({
+        where: { id: lead.id },
+        data: { ownerId: newOwnerId, assignedAt: new Date() },
+      });
       await db.opAuditLog.create({
         data: {
           entity: "lead",

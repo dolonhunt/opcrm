@@ -6,7 +6,6 @@ const globalForPrisma = globalThis as unknown as {
 
 /**
  * Resolve the database URL for the current environment.
- *
  * Production (Vercel + Neon Postgres): DATABASE_URL comes from the Neon
  * integration (pooled). Some Vercel integrations expose POSTGRES_URL /
  * POSTGRES_PRISMA_URL instead, so fall back to those when DATABASE_URL is
@@ -33,20 +32,21 @@ function resolveDatabaseUrl(): string {
 
 process.env.DATABASE_URL = resolveDatabaseUrl();
 
-export const db =
+const rawClient =
   globalForPrisma.prisma ??
   new PrismaClient({
     log: process.env.NODE_ENV === "production" ? ["error"] : ["query"],
   })
 
-if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = db
+if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = rawClient
 
 /* ---------- runtime schema guard (additive, idempotent) ----------
  * The deployed Neon database was created by an earlier build. The
- * leads-only build adds OpLead wasted-* columns; ALTER TABLE ... ADD
- * COLUMN IF NOT EXISTS makes every cold start converge the schema without
- * a migration step. Guarded by a per-instance promise so each serverless
- * instance runs it at most once. */
+ * daily-focus build adds OpLead.assignedAt (+ index) and folds the legacy
+ * roles into the two-role model; ALTER TABLE ... ADD COLUMN IF NOT EXISTS
+ * makes every cold start converge the schema without a migration step.
+ * Guarded by a per-instance promise so each serverless instance runs it
+ * at most once. */
 const schemaGlobal = globalThis as unknown as {
   __opchaSchemaReady?: Promise<void>
 }
@@ -58,11 +58,17 @@ async function runEnsureSchema(): Promise<void> {
     `ALTER TABLE "OpLead" ADD COLUMN IF NOT EXISTS "wastedById" TEXT`,
     `ALTER TABLE "OpLead" ADD COLUMN IF NOT EXISTS "wastedAt" TIMESTAMP(3)`,
     `ALTER TABLE "OpLead" ADD COLUMN IF NOT EXISTS "wastedReview" TEXT`,
+    `ALTER TABLE "OpLead" ADD COLUMN IF NOT EXISTS "assignedAt" TIMESTAMP(3)`,
     `CREATE INDEX IF NOT EXISTS "OpLead_wasted_wastedReview_idx" ON "OpLead" ("wasted", "wastedReview")`,
+    `CREATE INDEX IF NOT EXISTS "OpLead_ownerId_assignedAt_idx" ON "OpLead" ("ownerId", "assignedAt")`,
+    // two-role model: fold legacy roles so nobody is locked out of the app
+    // (ops → admin = operation lead; member/viewer → sales)
+    `UPDATE "OpUser" SET "role" = 'admin' WHERE "role" = 'ops'`,
+    `UPDATE "OpUser" SET "role" = 'sales' WHERE "role" IN ('member', 'viewer')`,
   ]
   for (const sql of DDL) {
     try {
-      await db.$executeRawUnsafe(sql)
+      await rawClient.$executeRawUnsafe(sql)
     } catch (e) {
       console.error("[opcha] ensureSchema:", e)
     }
@@ -76,3 +82,14 @@ export function ensureSchema(): Promise<void> {
   }
   return schemaGlobal.__opchaSchemaReady
 }
+
+/** Every model query first awaits the one-shot schema guard, then runs —
+ * so no route can race the DDL on a cold start. */
+export const db = rawClient.$extends({
+  query: {
+    $allOperations: async ({ query, args }) => {
+      await ensureSchema();
+      return query(args);
+    },
+  },
+});

@@ -76,6 +76,7 @@ export interface Lead {
   contacted: boolean;
   firstContactById: string | null;
   ownerId: string | null;
+  assignedAt: string | null; // stamped whenever the owner changes
   collaborators: string[];
   lastCallOutcome: CallOutcome | null;
   attempts: number;

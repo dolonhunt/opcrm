@@ -1,13 +1,30 @@
-// OP CHA — GET /api/opcha/leads: paginated lead list with search and the
-// pill filters (stage / interest / call outcome / overdue / priority /
-// wasted / owner). Sales sees ONLY their assigned leads; the operation
-// lead (admin) sees every lead and can drill into one salesperson's book.
+// OP CHA — GET /api/opcha/leads: the daily-focus lead list. Filters come in
+// three layers on top of the role scope (reps: own leads only; admin: all):
+//   1. the daily-focus dimensions — followup window (today / overdue /
+//      tomorrow / this week / custom, Asia/Dhaka on the server) and
+//      assigned=today;
+//   2. the compact toolbar — search (name or phone), stage, owner (admin);
+//   3. the "More" extras kept for deep links — interest / call outcome /
+//      priority / wasted.
+// Ordering follows the active dimension: any follow-up window sorts by
+// nextFollowUpAt asc (most overdue first, then by time); assigned=today sorts
+// by assignedAt asc (first assigned, first worked); otherwise the default
+// book order (priority, then recent activity). The KPI counts come from
+// GET /leads/summary, which shares the same WHERE builders.
 import { db } from "@/lib/db";
 import { requireUser, usersLite } from "@/lib/opcha/auth";
 import { fail, ok } from "@/lib/opcha/http";
 import { serializeLead } from "@/lib/opcha/serialize";
-import { PAGE_SIZE, CALL_OUTCOMES, FINAL_STAGES, INTERESTS, LEAD_STAGES } from "@/lib/opcha/types";
+import {
+  assignedTodayWhere,
+  FOLLOWUP_MODES,
+  followUpWhere,
+  notClosedWhere,
+  visibleScopeWhere,
+} from "@/lib/opcha/lead-queries";
+import { CALL_OUTCOMES, INTERESTS, LEAD_STAGES, PAGE_SIZE } from "@/lib/opcha/types";
 import type { Prisma } from "@prisma/client";
+import { isValidDateStr } from "@/lib/opcha/time";
 
 export async function GET(req: Request) {
   try {
@@ -21,16 +38,14 @@ export async function GET(req: Request) {
     const priorityOnly = url.searchParams.get("priority") === "1";
     const wastedOnly = url.searchParams.get("wasted") === "1";
     const owner = url.searchParams.get("owner")?.trim() ?? "";
+    const assigned = url.searchParams.get("assigned") ?? "";
+    const followup = url.searchParams.get("followup") ?? "";
+    const fuFrom = url.searchParams.get("fuFrom") ?? "";
+    const fuTo = url.searchParams.get("fuTo") ?? "";
     const page = Math.max(1, Number(url.searchParams.get("page") ?? "1") || 1);
 
-    const and: Prisma.OpLeadWhereInput[] = [];
-    // Sales sees ONLY leads assigned to them (owner or collaborator).
-    // Unassigned/new leads stay in the operation lead's inbox to hand out.
-    if (me.role === "sales") {
-      and.push({
-        OR: [{ ownerId: me.id }, { collaborators: { contains: JSON.stringify(me.id) } }],
-      });
-    }
+    const and: Prisma.OpLeadWhereInput[] = [visibleScopeWhere(me)];
+
     if (q) and.push({ OR: [{ name: { contains: q } }, { phone: { contains: q } }] });
     // Operation lead drilling into one salesperson's book (admin only).
     if (owner && me.role === "admin") {
@@ -40,37 +55,43 @@ export async function GET(req: Request) {
     if ((INTERESTS as readonly string[]).includes(interest)) and.push({ interest });
     if ((CALL_OUTCOMES as readonly string[]).includes(outcome)) and.push({ lastCallOutcome: outcome });
     if (overdue) {
-      and.push({ nextFollowUpAt: { lt: new Date() } });
-      and.push({ stage: { notIn: FINAL_STAGES } });
+      // legacy deep-link flag (admin dashboard) — same meaning as the
+      // followup=overdue window
+      and.push(followUpWhere("overdue")!);
+      and.push(notClosedWhere());
     }
     if (priorityOnly) and.push({ priority: true });
     if (wastedOnly) and.push({ wasted: true });
+
+    let followupActive = false;
+    if ((FOLLOWUP_MODES as readonly string[]).includes(followup)) {
+      const fu = followUpWhere(followup as "today", fuFrom, fuTo);
+      if (fu) {
+        and.push(fu);
+        // follow-up windows are work queues: closed leads drop out
+        and.push(notClosedWhere());
+        followupActive = true;
+      }
+    }
+    let assignedActive = false;
+    if (assigned === "today") {
+      and.push(assignedTodayWhere());
+      assignedActive = true;
+    }
     const where: Prisma.OpLeadWhereInput = { AND: and };
 
-    // Stage counts for the whole visible book (no stage filter) so the
-    // chips can show how many leads sit in every step of the flow.
-    const scopeOnly: Prisma.OpLeadWhereInput[] = [];
-    if (me.role === "sales") {
-      scopeOnly.push({
-        OR: [{ ownerId: me.id }, { collaborators: { contains: JSON.stringify(me.id) } }],
-      });
-    }
-    if (q) scopeOnly.push({ OR: [{ name: { contains: q } }, { phone: { contains: q } }] });
-    if (owner && me.role === "admin") {
-      scopeOnly.push(owner === "none" ? { ownerId: null } : { ownerId: owner });
-    }
-    const scopeWhere: Prisma.OpLeadWhereInput = { AND: scopeOnly };
-    const [grouped, wastedPending] = await Promise.all([
-      db.opLead.groupBy({ by: ["stage"], _count: { _all: true }, where: scopeWhere }),
-      db.opLead.count({ where: { ...scopeWhere, wasted: true, wastedReview: "pending" } }),
-    ]);
-    const stageCounts: Record<string, number> = {};
-    for (const g of grouped) stageCounts[g.stage] = g._count._all;
+    // Tab-aware ordering: follow-up view = most overdue first, then by time;
+    // new-today view = first assigned first; default = priority then recency.
+    const orderBy: Prisma.OpLeadOrderByWithRelationInput[] = followupActive
+      ? [{ nextFollowUpAt: "asc" }]
+      : assignedActive
+        ? [{ assignedAt: "asc" }]
+        : [{ priority: "desc" }, { updatedAt: "desc" }];
 
     const [rows, total] = await Promise.all([
       db.opLead.findMany({
         where,
-        orderBy: [{ priority: "desc" }, { updatedAt: "desc" }],
+        orderBy,
         skip: (page - 1) * PAGE_SIZE,
         take: PAGE_SIZE,
       }),
@@ -82,8 +103,6 @@ export async function GET(req: Request) {
       total,
       page,
       pageSize: PAGE_SIZE,
-      stageCounts,
-      wastedPending,
     });
   } catch (e) {
     return fail(e);

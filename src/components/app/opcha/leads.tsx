@@ -1,15 +1,25 @@
 "use client";
-// OP CHA — the Leads workhorse screen. Pill-style filters (stage /
-// temperature / call outcome, like the team's tracker) plus search; admins
-// can multi-select + bulk-assign and drill into one salesperson's book. The
+// OP CHA — the Leads workhorse screen, organised around the rep's day: four
+// KPI cards (today's assigned / total / follow-ups today / overdue) that act
+// as filters, then ONE toolbar row — quick-view tabs (Today's Follow-ups,
+// New Today, Overdue, Priority: work queues, not attributes), a Stage
+// dropdown and a single Filters button (behind it: temperature, call result,
+// wasted, the follow-up window and owner for admins) — active filters show
+// as removable chips + Clear all, and rows are built for action (tap-to-call
+// + Open into the guided flow). The
 // detail view carries the stage stepper, the 7-point card, call timeline,
 // guarded updates, the wasted-lead mark/review card and owner reassignment.
-// Deep-links from other screens via useOpchaNav().leadId / .filter.
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+// Deep-links from other screens via useOpchaNav().leadId / .filter. Filters
+// persist per user (localStorage), mirror into the URL (shareable + back
+// button) and default to Today's Follow-ups. Day windows are Asia/Dhaka and
+// computed on the server (shared builders in lib/opcha/lead-queries.ts).
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  CalendarCheck,
   CalendarClock,
   ChevronDown,
   ChevronRight,
@@ -19,16 +29,25 @@ import {
   PhoneCall,
   PlusCircle,
   Search,
+  SlidersHorizontal,
   Square,
   SquareCheckBig,
   Star,
+  UserPlus,
   UserRound,
+  Users,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -37,9 +56,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { api } from "@/lib/opcha/client";
 import { prettyPhone } from "@/lib/opcha/phone";
 import { useI18n } from "@/lib/opcha/i18n";
+import { DHAKA_TZ, isValidDateStr } from "@/lib/opcha/time";
 import {
   CALL_OUTCOMES,
   FINAL_STAGES,
@@ -87,11 +108,157 @@ interface DetailBundle {
   names: Record<string, { name: string; role: string }>;
 }
 
-/** List response = paged leads + whole-book stage counts + wasted pending. */
-type ListResponse = Paged<LeadDetail> & {
-  stageCounts: Record<string, number>;
-  wastedPending: number;
+/** List response = the paged daily-focus list. */
+type ListResponse = Paged<LeadDetail>;
+
+/** GET /leads/summary — the four header KPI counts, computed server-side
+ * with the same WHERE builders the list uses (lib/opcha/lead-queries.ts). */
+interface Summary {
+  todayAssigned: number;
+  total: number;
+  followupsToday: number;
+  overdue: number;
+}
+
+/* ---------------- the compact filter model ----------------
+ * One flat object drives the list, the URL, localStorage and the chips.
+ * followup "upto_today" is the hidden default-tab window (overdue + today);
+ * the Follow-up dropdown (inside the Filters popover) offers today /
+ * overdue / tomorrow / week / custom. */
+
+const FOLLOWUP_UI = ["today", "overdue", "tomorrow", "week", "custom"] as const;
+
+/** The four quick views shown as tabs in the single toolbar row — they are
+ * work queues (what to work through next), not lead attributes. Overdue and
+ * Priority live here; temperature, call result and wasted are attributes
+ * and stay behind the Filters button. */
+type QuickView = "followups" | "new" | "overdue" | "priority";
+
+const QUICK_VIEW_DEFS: { id: QuickView; labelKey: string; icon: typeof CalendarClock }[] = [
+  { id: "followups", labelKey: "lf.tabFup", icon: CalendarClock },
+  { id: "new", labelKey: "lf.tabNew", icon: UserPlus },
+  { id: "overdue", labelKey: "c.overdue", icon: AlertTriangle },
+  { id: "priority", labelKey: "l.priority", icon: Star },
+];
+
+interface F {
+  q: string;
+  stage: string;
+  followup: "" | (typeof FOLLOWUP_UI)[number] | "upto_today";
+  fuFrom: string; // custom window start (YYYY-MM-DD)
+  fuTo: string; // custom window end (YYYY-MM-DD)
+  assigned: "" | "today";
+  owner: string; // "" | "none" | user id (admin only)
+  interest: string;
+  outcome: string;
+  priority: boolean;
+  wasted: boolean;
+}
+
+/** The default view — opens on Today's Follow-ups, no clicks needed. */
+const DEFAULT_F: F = {
+  q: "",
+  stage: "",
+  followup: "upto_today",
+  fuFrom: "",
+  fuTo: "",
+  assigned: "",
+  owner: "",
+  interest: "",
+  outcome: "",
+  priority: false,
+  wasted: false,
 };
+
+/** Blank = "no filters at all" (the Total Leads card view). */
+const BLANK_F: F = { ...DEFAULT_F, followup: "" };
+
+const FILTER_URL_KEYS = [
+  "q",
+  "stage",
+  "followup",
+  "fuFrom",
+  "fuTo",
+  "assigned",
+  "owner",
+  "interest",
+  "outcome",
+  "priority",
+  "wasted",
+  "page",
+] as const;
+
+/** Serialise filters (+ page) into URL query params. */
+function filtersToParams(f: F, page = 1): URLSearchParams {
+  const p = new URLSearchParams();
+  if (f.q) p.set("q", f.q);
+  if (f.stage) p.set("stage", f.stage);
+  if (f.followup) p.set("followup", f.followup);
+  if (f.followup === "custom") {
+    if (f.fuFrom) p.set("fuFrom", f.fuFrom);
+    if (f.fuTo) p.set("fuTo", f.fuTo);
+  }
+  if (f.assigned) p.set("assigned", f.assigned);
+  if (f.owner) p.set("owner", f.owner);
+  if (f.interest) p.set("interest", f.interest);
+  if (f.outcome) p.set("outcome", f.outcome);
+  if (f.priority) p.set("priority", "1");
+  if (f.wasted) p.set("wasted", "1");
+  if (page > 1) p.set("page", String(page));
+  return p;
+}
+
+/** Parse filters back from URL query params (invalid values fall back).
+ * Seeds from BLANK_F, not DEFAULT_F: a URL that doesn't mention followup
+ * means "no follow-up window", never "overdue + today" — otherwise
+ * ?assigned=today would wrongly inherit the default tab's window too. */
+function paramsToF(p: URLSearchParams): F {
+  const f: F = { ...BLANK_F };
+  f.q = p.get("q") ?? "";
+  const stage = p.get("stage");
+  if (stage && (LEAD_STAGES as readonly string[]).includes(stage)) f.stage = stage;
+  const fu = p.get("followup");
+  if (fu && (fu === "upto_today" || (FOLLOWUP_UI as readonly string[]).includes(fu))) {
+    f.followup = fu as F["followup"];
+  }
+  const fuFrom = p.get("fuFrom");
+  if (isValidDateStr(fuFrom)) f.fuFrom = fuFrom;
+  const fuTo = p.get("fuTo");
+  if (isValidDateStr(fuTo)) f.fuTo = fuTo;
+  if (f.followup === "custom" && !f.fuFrom && !f.fuTo) f.followup = "";
+  if (p.get("assigned") === "today") f.assigned = "today";
+  const owner = p.get("owner");
+  if (owner) f.owner = owner;
+  const interest = p.get("interest");
+  if (interest && (INTERESTS as readonly string[]).includes(interest)) f.interest = interest;
+  const outcome = p.get("outcome");
+  if (outcome && (CALL_OUTCOMES as readonly string[]).includes(outcome)) f.outcome = outcome;
+  f.priority = p.get("priority") === "1";
+  f.wasted = p.get("wasted") === "1";
+  return f;
+}
+
+/** Boot: explicit URL params win (shareable links), then the user's saved
+ * filters, then the default view. Returns null during SSR. */
+function bootFilters(userId: string): { f: F; page: number } | null {
+  if (typeof window === "undefined") return null;
+  const url = new URLSearchParams(window.location.search);
+  if (FILTER_URL_KEYS.some((k) => url.has(k))) {
+    return { f: paramsToF(url), page: Math.max(1, Number(url.get("page")) || 1) };
+  }
+  try {
+    const saved = window.localStorage.getItem(`opcha.leads.filters.${userId}`);
+    if (saved) return { f: paramsToF(new URLSearchParams(saved)), page: 1 };
+  } catch {
+    /* storage unavailable */
+  }
+  return { f: DEFAULT_F, page: 1 };
+}
+
+/** Is this filter state the "no filters at all" view? */
+function isBlankF(f: F): boolean {
+  return !f.q && !f.stage && !f.followup && !f.assigned && !f.owner && !f.interest && !f.outcome && !f.priority && !f.wasted;
+}
 
 /* ---------------- pill filter row (image-style) ---------------- */
 
@@ -128,35 +295,55 @@ function FilterPill({
   );
 }
 
-/** Round teal "All" button that starts each filter row. */
-function AllPill({ active, onClick }: { active: boolean; onClick: () => void }) {
-  const { t } = useI18n();
+/* ---------------- daily-focus list pieces ---------------- */
+
+/** Daily-focus KPI card — clicking it applies that exact filter view. */
+function KpiCard({
+  label,
+  value,
+  icon: Icon,
+  active,
+  danger,
+  onClick,
+}: {
+  label: string;
+  value: number | null;
+  icon: typeof Users;
+  active: boolean;
+  danger?: boolean;
+  onClick: () => void;
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      title={t("c.all")}
-      className={`flex h-9 w-9 shrink-0 items-center justify-center self-start rounded-full text-[11px] font-bold transition-all active:scale-95 ${
+      className={`flex min-h-[76px] flex-col items-start justify-between gap-1 rounded-xl border p-2.5 text-left transition-all active:scale-[0.98] ${
         active
-          ? "bg-emerald-600 text-white shadow-sm shadow-emerald-600/30"
-          : "border bg-background text-muted-foreground hover:border-emerald-600/40 hover:text-emerald-700"
+          ? "border-emerald-600 bg-emerald-600/10 shadow-sm"
+          : danger && (value ?? 0) > 0
+            ? "border-rose-500/40 bg-rose-500/5 hover:border-rose-500/70"
+            : "bg-background hover:border-emerald-600/40"
       }`}
     >
-      {t("c.all")}
+      <span className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        <span className="truncate">{label}</span>
+      </span>
+      <span
+        className={`text-2xl font-bold leading-7 tabular-nums ${
+          danger && (value ?? 0) > 0 ? "text-rose-600" : active ? "text-emerald-700" : ""
+        }`}
+      >
+        {value === null ? "–" : value}
+      </span>
     </button>
   );
 }
 
-function FilterRow({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="flex items-start gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      {children}
-    </div>
-  );
-}
-
-function LeadListItem({
+/** One follow-up work row: name, phone, tap-to-call, the follow-up time,
+ * the last call outcome and an explicit Open link into the guided flow. */
+function FocusRow({
   lead,
   showOwner,
   selectMode,
@@ -174,38 +361,41 @@ function LeadListItem({
   const { t, fmtDateTime } = useI18n();
   const overdue =
     Boolean(lead.nextFollowUpAt) &&
-    new Date(lead.nextFollowUpAt as string).getTime() < Date.now() &&
-    !FINAL_STAGES.includes(lead.stage);
+    !FINAL_STAGES.includes(lead.stage) &&
+    !lead.wasted &&
+    new Date(lead.nextFollowUpAt as string).getTime() < Date.now();
 
-  const content = (
+  const timeChip = lead.nextFollowUpAt ? (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${
+        overdue ? "border-rose-500/30 bg-rose-500/10 text-rose-700" : "border-border text-muted-foreground"
+      }`}
+    >
+      <CalendarClock className="h-3 w-3" aria-hidden />
+      {fmtDateTime(lead.nextFollowUpAt)}
+    </span>
+  ) : lead.assignedAt ? (
+    <span className="inline-flex items-center gap-1 rounded-full border bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+      <UserPlus className="h-3 w-3" aria-hidden />
+      {fmtDateTime(lead.assignedAt)}
+    </span>
+  ) : null;
+
+  const info = (
     <div className="min-w-0 flex-1">
       <p className="flex items-center gap-1 truncate text-sm font-medium">
         {lead.priority ? (
           <Star className="h-3.5 w-3.5 shrink-0 fill-amber-500 text-amber-500" aria-hidden />
         ) : null}
         <span className="truncate">{lead.name}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">{prettyPhone(lead.phone)}</span>
       </p>
-      <p className="text-xs text-muted-foreground">{prettyPhone(lead.phone)}</p>
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+        {timeChip}
+        {lead.lastCallOutcome ? <OutcomeBadge outcome={lead.lastCallOutcome} /> : null}
         <StageBadge stage={lead.stage} />
         {lead.interest ? <InterestBadge interest={lead.interest} /> : null}
         {lead.wasted ? <WastedBadge review={lead.wastedReview} /> : null}
-        <span
-          className="inline-flex items-center gap-1 rounded-full border bg-muted px-2 py-0.5 text-xs text-muted-foreground"
-          title={t("l.attemptsN", { n: lead.attempts })}
-        >
-          <Phone className="h-3 w-3" aria-hidden />
-          {lead.attempts}
-        </span>
-        {lead.nextFollowUpAt ? (
-          <span
-            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs ${
-              overdue ? "border-rose-500/30 bg-rose-500/10 text-rose-700" : "border-border text-muted-foreground"
-            }`}
-          >
-            {fmtDateTime(lead.nextFollowUpAt)}
-          </span>
-        ) : null}
         {showOwner ? (
           <span className="ml-auto max-w-[40%] truncate text-xs text-muted-foreground">
             {lead.ownerName ?? t("l.unassigned")}
@@ -224,20 +414,40 @@ function LeadListItem({
           className="flex min-h-[56px] flex-1 items-center text-left"
           onClick={() => onToggle()}
         >
-          {content}
+          {info}
         </button>
       </div>
     );
   }
   return (
-    <button
-      type="button"
-      className="flex min-h-[64px] w-full items-center gap-2 px-3 py-2.5 text-left transition-colors hover:bg-muted/50 active:bg-muted"
-      onClick={() => onOpen()}
-    >
-      {content}
-      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-    </button>
+    <div className="flex items-center gap-1 px-2 py-2.5">
+      <button
+        type="button"
+        className="flex min-h-[64px] min-w-0 flex-1 items-center rounded-lg px-1 text-left transition-colors hover:bg-muted/50 active:bg-muted"
+        onClick={() => onOpen()}
+      >
+        {info}
+      </button>
+      <Button
+        asChild
+        variant="ghost"
+        size="icon"
+        className="h-10 w-10 shrink-0 text-emerald-700"
+        aria-label={`${t("l.call")} ${lead.name}`}
+      >
+        <a href={`tel:${lead.id}`}>
+          <PhoneCall className="h-5 w-5" aria-hidden />
+        </a>
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-10 shrink-0 px-2 text-sm font-semibold text-emerald-700"
+        onClick={() => onOpen()}
+      >
+        {t("c.open")}
+      </Button>
+    </div>
   );
 }
 
@@ -287,18 +497,19 @@ const DIFF_LABEL: Record<string, string> = {
 function fmtDiffValue(
   field: string,
   v: string | null,
-  names: Record<string, { name: string; role: string }>
+  names: Record<string, { name: string; role: string }>,
+  t: (k: string) => string
 ): string {
   if (v === null || v === "") return "—";
   switch (field) {
     case "stage":
-      return t0(`lead.stage_${v}`);
+      return t(`lead.stage_${v}`);
     case "interest":
-      return t0(`lead.interest_${v}`);
+      return t(`lead.interest_${v}`);
     case "visitStatus":
-      return t0(`lead.visit_${v}`);
+      return t(`lead.visit_${v}`);
     case "converted":
-      return v === "yes" ? t0("c.yes") : v === "no" ? t0("c.no") : v;
+      return v === "yes" ? t("c.yes") : v === "no" ? t("c.no") : v;
     case "ownerId":
     case "visitHostId":
       return names[v]?.name ?? "—";
@@ -308,9 +519,6 @@ function fmtDiffValue(
       return v;
   }
 }
-
-// placeholder-free t() for fmtDiffValue — assigned at render time (see useI18n note below)
-let t0: (k: string) => string = (k) => k;
 
 function JourneyTimeline({
   calls,
@@ -326,7 +534,6 @@ function JourneyTimeline({
   createdByName: string | null;
 }) {
   const { t, fmtDateTime } = useI18n();
-  t0 = t; // share the active translator with fmtDiffValue
 
   type Ev = {
     key: string;
@@ -396,9 +603,9 @@ function JourneyTimeline({
       iconCls = "bg-cyan-500/15 text-cyan-600";
       body = (
         <p className="text-sm">
-          {fmtDiffValue("ownerId", ownerDiff.from, names)}
+          {fmtDiffValue("ownerId", ownerDiff.from, names, t)}
           <ArrowRight className="mx-1 inline h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-          <b>{fmtDiffValue("ownerId", ownerDiff.to, names)}</b>
+          <b>{fmtDiffValue("ownerId", ownerDiff.to, names, t)}</b>
           <span className="ml-1 text-xs text-muted-foreground">· {h.byName}</span>
         </p>
       );
@@ -410,15 +617,15 @@ function JourneyTimeline({
       body = (
         <div className="space-y-0.5">
           <p className="text-sm">
-            {fmtDiffValue("stage", stageDiff.from, names)}
+            {fmtDiffValue("stage", stageDiff.from, names, t)}
             <ArrowRight className="mx-1 inline h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-            <b>{fmtDiffValue("stage", stageDiff.to, names)}</b>
+            <b>{fmtDiffValue("stage", stageDiff.to, names, t)}</b>
             <span className="ml-1 text-xs text-muted-foreground">· {h.byName}</span>
           </p>
           {rest.map((d) => (
             <p key={d.field} className="text-xs text-muted-foreground">
-              {t(DIFF_LABEL[d.field] ?? "c.edit")}: {fmtDiffValue(d.field, d.from, names)} →{" "}
-              {fmtDiffValue(d.field, d.to, names)}
+              {t(DIFF_LABEL[d.field] ?? "c.edit")}: {fmtDiffValue(d.field, d.from, names, t)} →{" "}
+              {fmtDiffValue(d.field, d.to, names, t)}
             </p>
           ))}
         </div>
@@ -431,9 +638,9 @@ function JourneyTimeline({
           {rows.map((d) => (
             <p key={d.field} className="text-sm">
               <span className="text-muted-foreground">{t(DIFF_LABEL[d.field] ?? "c.edit")}: </span>
-              {fmtDiffValue(d.field, d.from, names)}
+              {fmtDiffValue(d.field, d.from, names, t)}
               <ArrowRight className="mx-1 inline h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-              {fmtDiffValue(d.field, d.to, names)}
+              {fmtDiffValue(d.field, d.to, names, t)}
             </p>
           ))}
         </div>
@@ -1012,18 +1219,19 @@ export function LeadsScreen({ user }: ScreenProps) {
   const isMgr = user.role === "admin";
   const canLog = user.role === "sales" || user.role === "admin";
 
-  const [q, setQ] = useState("");
-  const [qDeb, setQDeb] = useState("");
-  const [stageF, setStageF] = useState("");
-  const [interestF, setInterestF] = useState("");
-  const [outcomeF, setOutcomeF] = useState("");
-  const [overdueF, setOverdueF] = useState(false);
-  const [priorityF, setPriorityF] = useState(false);
-  const [wastedF, setWastedF] = useState(false);
-  const [ownerF, setOwnerF] = useState("");
-  const [page, setPage] = useState(1);
+  const isMobile = useIsMobile();
+  const lsKey = `opcha.leads.filters.${user.id}`;
+
+  /* boot: explicit URL params (shareable) → the user's saved filters →
+   * the default view (Today's Follow-ups, no clicks needed) */
+  const [booted] = useState(() => bootFilters(user.id));
+  const [f, setF] = useState<F>(booted?.f ?? DEFAULT_F);
+  const [page, setPage] = useState(booted?.page ?? 1);
+  const [qInput, setQInput] = useState((booted?.f ?? DEFAULT_F).q);
+  const [summary, setSummary] = useState<Summary | null>(null);
   const [data, setData] = useState<ListResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sheetOpen, setSheetOpen] = useState(false);
 
   const [detailId, setDetailId] = useState<string | null>(null);
   const [detail, setDetail] = useState<DetailBundle | null>(null);
@@ -1044,57 +1252,122 @@ export function LeadsScreen({ user }: ScreenProps) {
   }, [navLeadId, nav.clearLeadId]);
 
   /* pre-applied filters from the admin dashboard (drill into one
-   * salesperson's book, the wasted queue, overdue list or a stage) */
+   * salesperson's book, the wasted queue, overdue list or a stage) —
+   * mapped into the compact model; overdue becomes the follow-up window.
+   * The dashboard links mean the whole book with ONE filter, so the two
+   * primary dimensions reset first (default window must not leak in). */
   const navFilter = nav.filter;
   useEffect(() => {
     if (!navFilter) return;
-    if (navFilter.stage !== undefined) setStageF(navFilter.stage);
-    if (navFilter.interest !== undefined) setInterestF(navFilter.interest);
-    if (navFilter.outcome !== undefined) setOutcomeF(navFilter.outcome);
-    setOverdueF(Boolean(navFilter.overdue));
-    setPriorityF(Boolean(navFilter.priority));
-    setWastedF(Boolean(navFilter.wasted));
-    if (navFilter.owner !== undefined) setOwnerF(navFilter.owner);
-    if (navFilter.q !== undefined) {
-      setQ(navFilter.q);
-      setQDeb(navFilter.q);
-    }
+    const nf = navFilter;
+    setF((cur) => ({
+      ...cur,
+      followup: nf.overdue ? "overdue" : "",
+      assigned: "",
+      fuFrom: "",
+      fuTo: "",
+      q: nf.q !== undefined ? nf.q : "",
+      stage: nf.stage !== undefined ? nf.stage : "",
+      interest: nf.interest !== undefined ? nf.interest : "",
+      outcome: nf.outcome !== undefined ? nf.outcome : "",
+      priority: Boolean(nf.priority),
+      wasted: Boolean(nf.wasted),
+      owner: nf.owner !== undefined ? nf.owner : "",
+    }));
+    if (nf.q !== undefined) setQInput(nf.q);
     setPage(1);
     nav.clearFilter();
   }, [navFilter, nav.clearFilter]);
 
-  const loadList = useCallback(async () => {
-    setLoading(true);
+  const loadSummary = useCallback(async () => {
     try {
-      const params = new URLSearchParams();
-      if (qDeb) params.set("q", qDeb);
-      if (stageF) params.set("stage", stageF);
-      if (interestF) params.set("interest", interestF);
-      if (outcomeF) params.set("outcome", outcomeF);
-      if (overdueF) params.set("overdue", "1");
-      if (priorityF) params.set("priority", "1");
-      if (wastedF) params.set("wasted", "1");
-      if (ownerF && isMgr) params.set("owner", ownerF);
-      params.set("page", String(page));
-      setData(await api<ListResponse>(`/leads?${params.toString()}`));
+      setSummary(await api<Summary>("/leads/summary"));
     } catch {
-      toast.error(t("c.error"));
-    } finally {
-      setLoading(false);
+      /* header counts are non-critical */
     }
-  }, [qDeb, stageF, interestF, outcomeF, overdueF, priorityF, wastedF, ownerF, isMgr, page, t]);
+  }, []);
+
+  const loadList = useCallback(
+    async () => {
+      setLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (f.q) params.set("q", f.q);
+        if (f.stage) params.set("stage", f.stage);
+        if (f.followup) params.set("followup", f.followup);
+        if (f.followup === "custom") {
+          if (f.fuFrom) params.set("fuFrom", f.fuFrom);
+          if (f.fuTo) params.set("fuTo", f.fuTo);
+        }
+        if (f.assigned) params.set("assigned", f.assigned);
+        if (f.owner && isMgr) params.set("owner", f.owner);
+        if (f.interest) params.set("interest", f.interest);
+        if (f.outcome) params.set("outcome", f.outcome);
+        if (f.priority) params.set("priority", "1");
+        if (f.wasted) params.set("wasted", "1");
+        params.set("page", String(page));
+        setData(await api<ListResponse>(`/leads?${params.toString()}`));
+      } catch {
+        toast.error(t("c.error"));
+      } finally {
+        setLoading(false);
+      }
+      // keep the header counts fresh alongside the list
+      void loadSummary();
+    },
+    [f, page, isMgr, t, loadSummary]
+  );
 
   useEffect(() => {
     void loadList();
   }, [loadList]);
 
+  /* debounced search → the filter state */
   useEffect(() => {
+    if (qInput === f.q) return;
     const h = setTimeout(() => {
-      setQDeb(q);
+      setF((cur) => ({ ...cur, q: qInput }));
       setPage(1);
     }, 350);
     return () => clearTimeout(h);
-  }, [q]);
+  }, [qInput, f.q]);
+
+  /* external filter changes (cards, chips, deep-links, back button) sync
+   * the search input back */
+  useEffect(() => {
+    setQInput(f.q);
+  }, [f.q]);
+
+  /* URL mirror + persistence: push every user-driven change so views are
+   * shareable and the back button restores the previous filter state. */
+  const suppressPush = useRef(true);
+  useEffect(() => {
+    const qs = filtersToParams(f, page).toString();
+    const next = `${window.location.pathname}${qs ? `?${qs}` : ""}`;
+    if (suppressPush.current) {
+      suppressPush.current = false;
+      window.history.replaceState(null, "", next);
+    } else {
+      window.history.pushState(null, "", next);
+    }
+    try {
+      window.localStorage.setItem(lsKey, filtersToParams(f).toString());
+    } catch {
+      /* storage unavailable */
+    }
+  }, [f, page, lsKey]);
+
+  /* back/forward: re-read the URL without re-pushing it */
+  useEffect(() => {
+    const onPop = () => {
+      const p = new URLSearchParams(window.location.search);
+      suppressPush.current = true;
+      setF(paramsToF(p));
+      setPage(Math.max(1, Number(p.get("page")) || 1));
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
 
   useEffect(() => {
     api<{ users: UserLite[] }>("/leads/assign")
@@ -1146,6 +1419,202 @@ export function LeadsScreen({ user }: ScreenProps) {
 
   function toggleSel(id: string) {
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  }
+
+  /* ---------------- daily-focus interactions ---------------- */
+
+  /** Which quick-view tab is active, derived purely from the filter state: a
+   * tab highlights only when its queue dimensions are set exactly (follow-up
+   * window / assigned-today / priority, with no mix). */
+  const tab: QuickView | "" =
+    f.followup === "upto_today" && !f.assigned && !f.priority
+      ? "followups"
+      : f.assigned === "today" && !f.followup && !f.priority
+        ? "new"
+        : f.followup === "overdue" && !f.assigned && !f.priority
+          ? "overdue"
+          : f.priority && !f.followup && !f.assigned
+            ? "priority"
+            : "";
+
+  /** KPI cards apply their exact view (everything else reset), which keeps
+   * the card counts identical to the rows the list then shows. */
+  const applyCard = useCallback((which: "assigned" | "total" | "fupToday" | "overdue") => {
+    setPage(1);
+    if (which === "total") setF({ ...BLANK_F });
+    else if (which === "assigned") setF({ ...BLANK_F, assigned: "today" });
+    else if (which === "fupToday") setF({ ...BLANK_F, followup: "today" });
+    else setF({ ...BLANK_F, followup: "overdue" });
+  }, []);
+
+  /** Switching a quick view swaps only the queue dimensions (follow-up
+   * window / assigned-today / priority) and keeps the toolbar context —
+   * search, stage, owner, temperature, call result, wasted. */
+  const switchQuickView = useCallback((which: QuickView) => {
+    setPage(1);
+    setF((cur) => ({
+      ...cur,
+      followup: which === "followups" ? "upto_today" : which === "overdue" ? "overdue" : "",
+      assigned: which === "new" ? "today" : "",
+      priority: which === "priority",
+      fuFrom: "",
+      fuTo: "",
+    }));
+  }, []);
+
+  /** Clear all → remove the saved filters and land back on the default view. */
+  const clearAll = useCallback(() => {
+    setPage(1);
+    setF({ ...DEFAULT_F });
+    try {
+      window.localStorage.removeItem(lsKey);
+    } catch {
+      /* storage unavailable */
+    }
+  }, [lsKey]);
+
+  /** Selecting a follow-up window from the dropdown ("custom" prefills a
+   * 7-day window so the view is never empty). */
+  const setFollowup = useCallback((mode: string) => {
+    setPage(1);
+    setF((cur) => {
+      if (mode === "custom") {
+        const today = new Intl.DateTimeFormat("en-CA", { timeZone: DHAKA_TZ }).format(new Date());
+        const to = new Date(`${today}T00:00:00Z`);
+        to.setUTCDate(to.getUTCDate() + 6);
+        return {
+          ...cur,
+          followup: "custom",
+          fuFrom: cur.fuFrom || today,
+          fuTo: cur.fuTo || to.toISOString().slice(0, 10),
+        };
+      }
+      return { ...cur, followup: (mode || "") as F["followup"], fuFrom: "", fuTo: "" };
+    });
+  }, []);
+
+  const fuLabel = useCallback(
+    (mode: string): string => {
+      switch (mode) {
+        case "today":
+          return t("c.today");
+        case "overdue":
+          return t("c.overdue");
+        case "tomorrow":
+          return t("c.tomorrow");
+        case "week":
+          return t("lf.thisWeek");
+        case "custom":
+          return [f.fuFrom, f.fuTo].filter(Boolean).join(" → ");
+        case "upto_today":
+          return t("lf.tabFup");
+        default:
+          return "";
+      }
+    },
+    [t, f.fuFrom, f.fuTo]
+  );
+
+  /** Active (non-default) filters shown as removable chips — only when
+   * something is actually applied. Queue dimensions (follow-up window /
+   * assigned-today / priority) are NOT chipped while a quick-view tab is
+   * active: the highlighted tab already communicates the queue. */
+  const queueCovered = tab !== "";
+  const ownerName = f.owner
+    ? f.owner === "none"
+      ? t("l.unassigned")
+      : users.find((u) => u.id === f.owner)?.name ?? f.owner
+    : "";
+  const chips: { key: string; label: string; clear: () => void }[] = [];
+  if (f.q) {
+    chips.push({
+      key: "q",
+      label: `“${f.q}”`,
+      clear: () => {
+        setPage(1);
+        setF((c) => ({ ...c, q: "" }));
+      },
+    });
+  }
+  if (f.stage) {
+    chips.push({
+      key: "stage",
+      label: `${t("l.stage")}: ${t(`lead.stage_${f.stage}`)}`,
+      clear: () => {
+        setPage(1);
+        setF((c) => ({ ...c, stage: "" }));
+      },
+    });
+  }
+  if (f.followup && !queueCovered) {
+    chips.push({
+      key: "fu",
+      label: `${t("l.followUp")}: ${fuLabel(f.followup)}`,
+      clear: () => {
+        setPage(1);
+        setF((c) => ({ ...c, followup: "", fuFrom: "", fuTo: "" }));
+      },
+    });
+  }
+  if (f.assigned && !queueCovered) {
+    chips.push({
+      key: "assigned",
+      label: t("lf.assignedToday"),
+      clear: () => {
+        setPage(1);
+        setF((c) => ({ ...c, assigned: "" }));
+      },
+    });
+  }
+  if (f.owner && isMgr) {
+    chips.push({
+      key: "owner",
+      label: `${t("lf.assignedTo")}: ${ownerName}`,
+      clear: () => {
+        setPage(1);
+        setF((c) => ({ ...c, owner: "" }));
+      },
+    });
+  }
+  if (f.interest) {
+    chips.push({
+      key: "interest",
+      label: `${t("l.interest")}: ${t(`lead.interest_${f.interest}`)}`,
+      clear: () => {
+        setPage(1);
+        setF((c) => ({ ...c, interest: "" }));
+      },
+    });
+  }
+  if (f.outcome) {
+    chips.push({
+      key: "outcome",
+      label: `${t("l.outcome")}: ${t(`lead.outcome_${f.outcome}`)}`,
+      clear: () => {
+        setPage(1);
+        setF((c) => ({ ...c, outcome: "" }));
+      },
+    });
+  }
+  if (f.priority && !queueCovered) {
+    chips.push({
+      key: "priority",
+      label: t("l.priority"),
+      clear: () => {
+        setPage(1);
+        setF((c) => ({ ...c, priority: false }));
+      },
+    });
+  }
+  if (f.wasted) {
+    chips.push({
+      key: "wasted",
+      label: t("l.wasted"),
+      clear: () => {
+        setPage(1);
+        setF((c) => ({ ...c, wasted: false }));
+      },
+    });
   }
 
   /* ---------------- detail view ---------------- */
@@ -1292,164 +1761,372 @@ export function LeadsScreen({ user }: ScreenProps) {
   }
 
   /* ---------------- list view ---------------- */
+
+  /* the shared compact toolbar controls (desktop row + mobile sheet) */
+  const searchBox = (
+    <div className="relative min-w-0 flex-1">
+      <Search
+        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+        aria-hidden
+      />
+      <Input
+        value={qInput}
+        onChange={(e) => setQInput(e.target.value)}
+        placeholder={t("l.searchPh")}
+        className="h-11 pl-9"
+        aria-label={t("c.search")}
+      />
+    </div>
+  );
+
+  const selectBtn = isMgr ? (
+    <Button
+      variant={selectMode ? "default" : "outline"}
+      className="h-11 shrink-0 px-3"
+      onClick={() => {
+        setSelectMode(!selectMode);
+        setSelected([]);
+      }}
+      aria-pressed={selectMode}
+    >
+      {selectMode ? (
+        <SquareCheckBig className="h-4 w-4" aria-hidden />
+      ) : (
+        <Square className="h-4 w-4" aria-hidden />
+      )}
+      <span className="hidden sm:inline">{t("l.selectMode")}</span>
+    </Button>
+  ) : null;
+
+  const stageSelect = (
+    <Select
+      value={f.stage || "__all"}
+      onValueChange={(v) => {
+        setPage(1);
+        setF((c) => ({ ...c, stage: v === "__all" ? "" : v }));
+      }}
+    >
+      <SelectTrigger className="h-10 w-full text-[13px]" aria-label={t("l.stage")}>
+        <SelectValue placeholder={t("l.stage")} />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="__all">{`${t("l.stage")} · ${t("c.all")}`}</SelectItem>
+        {LEAD_STAGES.map((s) => (
+          <SelectItem key={s} value={s}>
+            {t(`lead.stage_${s}`)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+
+  const followupSelect = (
+    <Select
+      value={f.followup === "" || f.followup === "upto_today" ? "__all" : f.followup}
+      onValueChange={(v) => setFollowup(v === "__all" ? "" : v)}
+    >
+      <SelectTrigger className="h-10 w-full text-[13px]" aria-label={t("l.followUp")}>
+        <SelectValue placeholder={t("l.followUp")} />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="__all">{`${t("l.followUp")} · ${t("c.all")}`}</SelectItem>
+        <SelectItem value="today">{t("c.today")}</SelectItem>
+        <SelectItem value="overdue">{t("c.overdue")}</SelectItem>
+        <SelectItem value="tomorrow">{t("c.tomorrow")}</SelectItem>
+        <SelectItem value="week">{t("lf.thisWeek")}</SelectItem>
+        <SelectItem value="custom">{t("lc.custom")}</SelectItem>
+      </SelectContent>
+    </Select>
+  );
+
+  const ownerSelect = isMgr ? (
+    <Select
+      value={f.owner || "__all"}
+      onValueChange={(v) => {
+        setPage(1);
+        setF((c) => ({ ...c, owner: v === "__all" ? "" : v }));
+      }}
+    >
+      <SelectTrigger className="h-10 w-full text-[13px]" aria-label={t("lf.assignedTo")}>
+        <SelectValue placeholder={t("lf.assignedTo")} />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="__all">{`${t("lf.assignedTo")} · ${t("c.all")}`}</SelectItem>
+        {users
+          .filter((u) => u.role === "sales")
+          .map((u) => (
+            <SelectItem key={u.id} value={u.id}>
+              {u.name}
+            </SelectItem>
+          ))}
+        <SelectItem value="none">{t("l.unassigned")}</SelectItem>
+      </SelectContent>
+    </Select>
+  ) : null;
+
+  const customDates = f.followup === "custom" ? (
+    <div className="flex items-center gap-2">
+      <div className="flex-1">
+        <Label className="text-xs">{t("lf.from")}</Label>
+        <Input
+          type="date"
+          value={f.fuFrom}
+          onChange={(e) => {
+            setPage(1);
+            setF((c) => ({ ...c, fuFrom: e.target.value }));
+          }}
+          className="mt-1 h-10"
+          aria-label={t("lf.from")}
+        />
+      </div>
+      <div className="flex-1">
+        <Label className="text-xs">{t("lf.to")}</Label>
+        <Input
+          type="date"
+          value={f.fuTo}
+          onChange={(e) => {
+            setPage(1);
+            setF((c) => ({ ...c, fuTo: e.target.value }));
+          }}
+          className="mt-1 h-10"
+          aria-label={t("lf.to")}
+        />
+      </div>
+    </div>
+  ) : null;
+
+  /* temperature (hot / warm / cold / not interested) — an attribute, so it
+   * lives behind the Filters button, not in the tab row */
+  const temperatureSelect = (
+    <Select
+      value={f.interest || "__all"}
+      onValueChange={(v) => {
+        setPage(1);
+        setF((c) => ({ ...c, interest: v === "__all" ? "" : v }));
+      }}
+    >
+      <SelectTrigger className="h-10 w-full text-[13px]" aria-label={t("lf.temperature")}>
+        <SelectValue placeholder={t("lf.temperature")} />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="__all">{`${t("lf.temperature")} · ${t("c.all")}`}</SelectItem>
+        {INTERESTS.map((i) => (
+          <SelectItem key={i} value={i}>
+            {t(`lead.interest_${i}`)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+
+  /* last call result — an attribute behind the Filters button */
+  const callResultSelect = (
+    <Select
+      value={f.outcome || "__all"}
+      onValueChange={(v) => {
+        setPage(1);
+        setF((c) => ({ ...c, outcome: v === "__all" ? "" : v }));
+      }}
+    >
+      <SelectTrigger className="h-10 w-full text-[13px]" aria-label={t("lf.callResult")}>
+        <SelectValue placeholder={t("lf.callResult")} />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="__all">{`${t("lf.callResult")} · ${t("c.all")}`}</SelectItem>
+        {CALL_OUTCOMES.map((o) => (
+          <SelectItem key={o} value={o}>
+            {t(`lead.outcome_${o}`)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+
+  /* the body shared by the desktop Filters popover and the mobile sheet:
+   * follow-up window (+ custom dates), owner (admin), temperature, call
+   * result and the wasted queue toggle. */
+  const filtersBody = (
+    <>
+      <div>
+        <Label className="text-xs">{t("l.followUp")}</Label>
+        <div className="mt-1">{followupSelect}</div>
+      </div>
+      {customDates}
+      {ownerSelect ? (
+        <div>
+          <Label className="text-xs">{t("lf.assignedTo")}</Label>
+          <div className="mt-1">{ownerSelect}</div>
+        </div>
+      ) : null}
+      <div>
+        <Label className="text-xs">{t("lf.temperature")}</Label>
+        <div className="mt-1">{temperatureSelect}</div>
+      </div>
+      <div>
+        <Label className="text-xs">{t("lf.callResult")}</Label>
+        <div className="mt-1">{callResultSelect}</div>
+      </div>
+      <div className="flex flex-wrap gap-1.5 pt-1">
+        <FilterPill
+          active={f.wasted}
+          label={t("l.wasted")}
+          onClick={() => {
+            setPage(1);
+            setF((c) => ({ ...c, wasted: !c.wasted }));
+          }}
+        />
+      </div>
+    </>
+  );
+
+  /* the single Filters button — desktop opens the popover, mobile the sheet */
+  const filtersBadge =
+    chips.length > 0 ? (
+      <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-600 px-1 text-[11px] font-bold text-white tabular-nums">
+        {chips.length}
+      </span>
+    ) : null;
+
+  const filtersBtn = (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="outline" className="h-10 shrink-0 gap-1.5 px-3 text-[13px]">
+          <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
+          {t("lf.filters")}
+          {filtersBadge}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-72 space-y-3 p-3">
+        {filtersBody}
+      </PopoverContent>
+    </Popover>
+  );
+
+  /* the quick-view tabs — work queues (today's follow-ups / new today /
+   * overdue / priority), never attributes; they scroll on narrow screens */
+  const quickTabs = (
+    <div
+      className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto rounded-xl bg-muted p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      role="tablist"
+      aria-label={t("lf.filters")}
+    >
+      {QUICK_VIEW_DEFS.map((v) => {
+        const Icon = v.icon;
+        const active = tab === v.id;
+        return (
+          <button
+            key={v.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => switchQuickView(v.id)}
+            className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-medium transition-colors ${
+              active
+                ? "bg-background text-emerald-700 shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            {t(v.labelKey)}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const chipsRow = chips.length > 0 ? (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {chips.map((chip) => (
+        <button
+          key={chip.key}
+          type="button"
+          onClick={chip.clear}
+          aria-label={`${chip.label} ✕`}
+          className="inline-flex h-7 max-w-full items-center gap-1 rounded-full border bg-muted/60 pl-2.5 pr-1.5 text-xs transition-colors hover:border-emerald-600/40"
+        >
+          <span className="truncate">{chip.label}</span>
+          <X className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
+        </button>
+      ))}
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-7 px-2 text-xs font-semibold text-emerald-700"
+        onClick={() => clearAll()}
+      >
+        {t("lf.clearAll")}
+      </Button>
+    </div>
+  ) : null;
+
   return (
     <div className="space-y-3">
-      <div className="flex gap-2">
-        <div className="relative flex-1">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden
-          />
-          <Input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder={t("l.searchPh")}
-            className="h-11 pl-9"
-            aria-label={t("c.search")}
-          />
-        </div>
-        {isMgr ? (
+      {/* daily focus header — four clickable KPI cards */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <KpiCard
+          label={t("lf.assignedToday")}
+          value={summary?.todayAssigned ?? null}
+          icon={CalendarCheck}
+          active={f.assigned === "today" && !f.followup && !f.priority}
+          onClick={() => applyCard("assigned")}
+        />
+        <KpiCard
+          label={t("lf.total")}
+          value={summary?.total ?? null}
+          icon={Users}
+          active={isBlankF(f)}
+          onClick={() => applyCard("total")}
+        />
+        <KpiCard
+          label={t("lf.fupToday")}
+          value={summary?.followupsToday ?? null}
+          icon={PhoneCall}
+          active={f.followup === "today" && !f.assigned && !f.priority}
+          onClick={() => applyCard("fupToday")}
+        />
+        <KpiCard
+          label={t("c.overdue")}
+          value={summary?.overdue ?? null}
+          icon={AlertTriangle}
+          danger
+          active={f.followup === "overdue" && !f.assigned && !f.priority}
+          onClick={() => applyCard("overdue")}
+        />
+      </div>
+
+      {/* search — its own row above the single toolbar row */}
+      <div className="flex items-center gap-2">
+        {searchBox}
+        {selectBtn}
+        {isMobile ? (
           <Button
-            variant={selectMode ? "default" : "outline"}
-            className="h-11 shrink-0 px-3"
-            onClick={() => {
-              setSelectMode(!selectMode);
-              setSelected([]);
-            }}
-            aria-pressed={selectMode}
+            variant="outline"
+            className="h-11 shrink-0 gap-1.5 px-3"
+            onClick={() => setSheetOpen(true)}
           >
-            {selectMode ? (
-              <SquareCheckBig className="h-4 w-4" aria-hidden />
-            ) : (
-              <Square className="h-4 w-4" aria-hidden />
-            )}
-            <span className="hidden sm:inline">{t("l.selectMode")}</span>
+            <SlidersHorizontal className="h-4 w-4" aria-hidden />
+            <span className="hidden sm:inline">{t("lf.filters")}</span>
+            {filtersBadge}
           </Button>
         ) : null}
       </div>
 
-      {/* filter panel — stage / temperature / call-outcome pill rows */}
-      <div className="space-y-2 rounded-2xl border bg-muted/50 p-3">
-        {isMgr ? (
-          <Select
-            value={ownerF || undefined}
-            onValueChange={(v) => {
-              setOwnerF(v === "__all" ? "" : v);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger className="h-9 w-full max-w-[240px] text-[13px]">
-              <SelectValue placeholder={t("c.owner")} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__all">{t("c.all")}</SelectItem>
-              {users
-                .filter((u) => u.role === "sales")
-                .map((u) => (
-                  <SelectItem key={u.id} value={u.id}>
-                    {u.name}
-                  </SelectItem>
-                ))}
-              <SelectItem value="none">{t("l.unassigned")}</SelectItem>
-            </SelectContent>
-          </Select>
-        ) : null}
+      {/* THE one row: quick-view tabs + Stage dropdown + a single Filters
+       * button. Overdue and Priority are tabs (work queues); temperature,
+       * call result and wasted wait behind the Filters button. Mobile keeps
+       * the tabs in the row and moves Stage into the sheet. */}
+      {isMobile ? (
+        quickTabs
+      ) : (
+        <div className="flex items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {quickTabs}
+          <div className="w-[132px] shrink-0">{stageSelect}</div>
+          {filtersBtn}
+        </div>
+      )}
 
-        {/* row 1 — pipeline stages */}
-        <FilterRow>
-          <AllPill
-            active={stageF === ""}
-            onClick={() => {
-              setStageF("");
-              setPage(1);
-            }}
-          />
-          {LEAD_STAGES.map((st) => (
-            <FilterPill
-              key={st}
-              active={stageF === st}
-              label={t(`lead.stage_${st}`)}
-              count={data?.stageCounts?.[st] ?? 0}
-              onClick={() => {
-                setStageF(stageF === st ? "" : st);
-                setPage(1);
-              }}
-            />
-          ))}
-        </FilterRow>
-
-        {/* row 2 — temperature + attention flags */}
-        <FilterRow>
-          <AllPill
-            active={interestF === "" && !overdueF && !priorityF && !wastedF}
-            onClick={() => {
-              setInterestF("");
-              setOverdueF(false);
-              setPriorityF(false);
-              setWastedF(false);
-              setPage(1);
-            }}
-          />
-          {INTERESTS.map((i) => (
-            <FilterPill
-              key={i}
-              active={interestF === i}
-              label={t(`lead.interest_${i}`)}
-              onClick={() => {
-                setInterestF(interestF === i ? "" : i);
-                setPage(1);
-              }}
-            />
-          ))}
-          <FilterPill
-            active={overdueF}
-            label={t("c.overdue")}
-            onClick={() => {
-              setOverdueF(!overdueF);
-              setPage(1);
-            }}
-          />
-          <FilterPill
-            active={priorityF}
-            label={t("l.priority")}
-            onClick={() => {
-              setPriorityF(!priorityF);
-              setPage(1);
-            }}
-          />
-          <FilterPill
-            active={wastedF}
-            label={t("l.wasted")}
-            count={data?.wastedPending ?? 0}
-            onClick={() => {
-              setWastedF(!wastedF);
-              setPage(1);
-            }}
-          />
-        </FilterRow>
-
-        {/* row 3 — last call outcome */}
-        <FilterRow>
-          <AllPill
-            active={outcomeF === ""}
-            onClick={() => {
-              setOutcomeF("");
-              setPage(1);
-            }}
-          />
-          {CALL_OUTCOMES.map((o) => (
-            <FilterPill
-              key={o}
-              active={outcomeF === o}
-              label={t(`lead.outcome_${o}`)}
-              onClick={() => {
-                setOutcomeF(outcomeF === o ? "" : o);
-                setPage(1);
-              }}
-            />
-          ))}
-        </FilterRow>
-      </div>
+      {/* active filters as removable chips — only when something is applied */}
+      {chipsRow}
 
       {selectMode && selected.length > 0 ? (
         <Button className="h-11 w-full" onClick={() => setAssignOpen(true)}>
@@ -1460,12 +2137,15 @@ export function LeadsScreen({ user }: ScreenProps) {
       {loading ? (
         <SkeletonRows rows={6} />
       ) : !data || data.items.length === 0 ? (
-        <EmptyState title={t("l.empty")} hint={t("l.emptyHint")} />
+        <EmptyState
+          title={tab === "followups" ? t("sh.allCaught") : t("l.empty")}
+          hint={tab === "followups" ? t("lf.nothingDue") : t("l.emptyHint")}
+        />
       ) : (
         <Card>
           <CardContent className="divide-y p-0">
             {data.items.map((l) => (
-              <LeadListItem
+              <FocusRow
                 key={l.id}
                 lead={l}
                 showOwner={isMgr}
@@ -1495,6 +2175,27 @@ export function LeadsScreen({ user }: ScreenProps) {
           void loadList();
         }}
       />
+
+      {/* mobile: everything behind the Filters button lands in this sheet */}
+      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+        <SheetContent side="bottom" className="pb-[env(safe-area-inset-bottom)]">
+          <SheetHeader className="pb-2">
+            <SheetTitle>{t("lf.filters")}</SheetTitle>
+          </SheetHeader>
+          <div className="space-y-3 px-4 pb-6">
+            {/* Stage lives in the sheet on mobile (no room next to the tabs) */}
+            <div>
+              <Label className="text-xs">{t("l.stage")}</Label>
+              <div className="mt-1">{stageSelect}</div>
+            </div>
+            {filtersBody}
+            {chipsRow}
+            <Button className="h-11 w-full" onClick={() => setSheetOpen(false)}>
+              {t("c.done")}
+            </Button>
+          </div>
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }

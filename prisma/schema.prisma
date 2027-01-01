@@ -51,6 +51,7 @@ model OpLead {
   contacted      Boolean   @default(false)
   firstContactById String?
   ownerId         String?
+  assignedAt      DateTime? // stamped whenever the owner changes (reassign)
   collaborators   String    @default("[]") // JSON array of OpUser ids
   lastCallOutcome String? // answered | no_answer | busy | off | wrong | callback
   attempts        Int       @default(0)
@@ -76,6 +77,7 @@ model OpLead {
   updatedAt        DateTime @updatedAt
 
   @@index([ownerId, nextFollowUpAt])
+  @@index([ownerId, assignedAt])
   @@index([stage])
   @@index([visitStatus, visitDate])
   @@index([interest, stage])

@@ -230,6 +230,22 @@ const en = {
   "sh.start": "Start",
   "sh.queueEmpty": "Nothing to work on",
   "sh.allCaught": "All caught up",
+  /* ---- leads daily focus (lf.*) ---- */
+  "lf.assignedToday": "Today's Assigned",
+  "lf.total": "Total Leads",
+  "lf.fupToday": "Follow-ups Today",
+  "lf.tabFup": "Today's Follow-ups",
+  "lf.tabNew": "New Today",
+  "lf.assignedTo": "Assigned to",
+  "lf.more": "More",
+  "lf.clearAll": "Clear all",
+  "lf.thisWeek": "This week",
+  "lf.from": "From",
+  "lf.to": "To",
+  "lf.nothingDue": "No follow-ups due today",
+  "lf.filters": "Filters",
+  "lf.temperature": "Temperature",
+  "lf.callResult": "Call result",
 };
 
 const bn: Record<string, string> = {
@@ -454,6 +470,22 @@ const bn: Record<string, string> = {
   "sh.start": "শুরু",
   "sh.queueEmpty": "কাজ করার মতো কিছু নেই",
   "sh.allCaught": "সব শেষ",
+  /* ---- leads daily focus (lf.*) ---- */
+  "lf.assignedToday": "আজ অ্যাসাইন",
+  "lf.total": "মোট লিড",
+  "lf.fupToday": "আজকের ফলো-আপ",
+  "lf.tabFup": "আজকের ফলো-আপ",
+  "lf.tabNew": "আজ নতুন",
+  "lf.assignedTo": "যাঁকে অ্যাসাইন",
+  "lf.more": "আরও",
+  "lf.clearAll": "সব মুছুন",
+  "lf.thisWeek": "এই সপ্তাহ",
+  "lf.from": "থেকে",
+  "lf.to": "পর্যন্ত",
+  "lf.nothingDue": "আজ কোনো ফলো-আপ বাকি নেই",
+  "lf.filters": "ফিল্টার",
+  "lf.temperature": "আগ্রহের মাত্রা",
+  "lf.callResult": "কলের ফলাফল",
 };
 
 const zh: Record<string, string> = {
@@ -678,6 +710,22 @@ const zh: Record<string, string> = {
   "sh.start": "开始",
   "sh.queueEmpty": "没有待处理的事",
   "sh.allCaught": "全部完成",
+  /* ---- leads daily focus (lf.*) ---- */
+  "lf.assignedToday": "今日分配",
+  "lf.total": "全部线索",
+  "lf.fupToday": "今日跟进",
+  "lf.tabFup": "今日跟进",
+  "lf.tabNew": "今日新增",
+  "lf.assignedTo": "分配给",
+  "lf.more": "更多",
+  "lf.clearAll": "清除全部",
+  "lf.thisWeek": "本周",
+  "lf.from": "开始",
+  "lf.to": "结束",
+  "lf.nothingDue": "今日没有待跟进",
+  "lf.filters": "筛选",
+  "lf.temperature": "意向温度",
+  "lf.callResult": "通话结果",
 };
 
 export const leadsI18n: Record<Lang, Record<string, string>> = { en, bn, zh };
